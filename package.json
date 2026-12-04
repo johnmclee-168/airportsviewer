@@ -14,6 +14,7 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "test:e2e-offline": "node scripts/e2e-offline.mjs",
+    "test:e2e-pagination": "node scripts/e2e-pagination.mjs",
     "mock:refresh": "node scripts/fetch-airports.mjs",
     "prepare": "husky",
     "format": "prettier --write .",
