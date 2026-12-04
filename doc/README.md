@@ -59,7 +59,7 @@ AirportDetailScreen                                         │    (AIRPORTS_V2_
    detail API: they are prefetched on hover, focus or press, and the list's summary is shown
    straight away while they load. List pages and details are saved for offline use.
 5. **Tests.** There are per-module Jest suites, with a 95% coverage gate on every category
-   (currently 99.9% statements, 99.5% branches, 100% functions, 99.9% lines). A new
+   (currently 99.9% statements, 99.4% branches, 100% functions, 99.9% lines). A new
    headless-Chrome end-to-end check covers pagination, and the existing offline e2e still passes.
 
 ## Try it

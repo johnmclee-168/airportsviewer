@@ -55,7 +55,11 @@ export interface AirportFeedOptions {
   onItems?: (items: readonly AirportSummary[]) => void;
 }
 
-const INITIAL: FeedSnapshot = {
+/**
+ * Snapshot of a feed before anything has loaded. It is also what the server
+ * renders (the server never loads pages), so React hydrates against it.
+ */
+export const INITIAL_FEED_SNAPSHOT: FeedSnapshot = {
   items: [],
   totalItems: null,
   status: "loading",
@@ -79,7 +83,7 @@ function mergeStale(
 }
 
 export class AirportFeed {
-  private snapshot: FeedSnapshot = INITIAL;
+  private snapshot: FeedSnapshot = INITIAL_FEED_SNAPSHOT;
   private readonly listeners = new Set<() => void>();
   /** In-flight and completed page requests of the current generation, by page number. */
   private requests = new Map<number, Promise<Fetched<AirportPageBody>>>();

@@ -17,6 +17,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef } from "react";
 import { useAirports } from "@/context/AirportsProvider";
 import { useAirportDetail } from "@/hooks/useAirportFeed";
+import { useHydrated } from "@/hooks/useHydrated";
 import { AirportDetail } from "./AirportDetail";
 import { AirportDetailPlaceholder } from "./AirportDetailPlaceholder";
 import { ErrorState } from "./ErrorState";
@@ -29,7 +30,10 @@ export function AirportDetailScreen() {
   const { details, findSummary, selectedCode, selectAirport } = useAirports();
   const cameFromList = useRef(selectedCode === code);
   const entry = useAirportDetail(details, code);
-  const summary = findSummary(code);
+  // Summaries are client-only and may arrive mid-hydration: leave them out of the
+  // hydration render so it matches the server's loader.
+  const hydrated = useHydrated();
+  const summary = hydrated ? findSummary(code) : undefined;
 
   // Keep the list highlight in sync, including for deep links.
   useEffect(() => {

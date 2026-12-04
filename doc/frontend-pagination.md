@@ -41,6 +41,18 @@ The stores in `src/lib/airports/v2/` are plain TypeScript classes. Each has a
 3. The loading screen shows until page 1 arrives: 50 airports, about 1.1 KB gzipped. Then the
    list renders with the total from `pagination.totalItems` ("7,189 airports").
 
+**Hydration.** The server never loads airports, so the HTML always contains the loading
+screen. On the client, page 1 often arrives before the page has finished hydrating: the
+provider in the layout hydrates and starts fetching first, and the page segment hydrates
+later. The first client render must still match the server HTML, so:
+
+- `useFeedSnapshot` and `useAirportDetail` pass a server snapshot (`INITIAL_FEED_SNAPSHOT`,
+  and `undefined` for details) to `useSyncExternalStore`;
+- `AirportDetailScreen` reads list summaries only after `useHydrated()` turns true.
+
+React renders that empty state for hydration, then re-renders with the loaded data straight
+away, so nothing visibly waits.
+
 ## 2. Scrolling: read-ahead plus a sentinel
 
 `AirportFeed` keeps the pages of one query.

@@ -16,7 +16,10 @@
  *  4. detail: tapping a row loads it from the detail API, and Back restores the
  *     list with every loaded page and no re-download;
  *  5. the end of the list: on the 578-airport alt dataset, scrolling reaches
- *     "That's all 578 airports" after exactly 12 page requests.
+ *     "That's all 578 airports" after exactly 12 page requests;
+ *  6. no errors in the browser console throughout, in particular no React
+ *     hydration mismatch (the server renders the loading state, while the first
+ *     page may already be back by the time the list hydrates).
  *
  * Usage: npm run build && npm run test:e2e-pagination
  * Env:   CHROME_PATH (Chrome binary), E2E_VERBOSE=1 (show server output).
@@ -26,6 +29,7 @@ import {
   createChecks,
   launchChrome,
   recordNetwork,
+  recordPageErrors,
   sleep,
   startProcess,
   waitForHttp,
@@ -62,6 +66,7 @@ try {
   await waitForHttp(APP);
   page = await connectToPage(DEBUG_PORT);
   const network = recordNetwork(page);
+  const pageErrors = recordPageErrors(page);
   await page.send("Page.enable");
   await page.send("Runtime.enable");
   await page.send("Network.enable");
@@ -94,7 +99,17 @@ try {
   };
   const apiPage = (path) => page.evaluate(`fetch(${JSON.stringify(path)}).then(r => r.json())`);
 
-  // ---- 1. First paint
+  /** Hard-loads `url` and checks the page hydrates and runs without console errors. */
+  const checkCleanLoad = async (label, url, ready) => {
+    const before = pageErrors.length;
+    await page.send("Page.navigate", { url });
+    await page.waitFor(ready);
+    await sleep(500);
+    const errors = pageErrors.slice(before);
+    check(`${label} loads with no console errors`, errors.length === 0, errors.join("\n    "));
+  };
+
+  // ---- 1. First paint (a cold, hard load)
   await page.send("Page.navigate", { url: APP });
   check("first page renders 50 rows", await waitForRows(PAGE_SIZE), `rows: ${await rowCount()}`);
   check(
@@ -115,6 +130,11 @@ try {
   check(
     "page 2 is read ahead before scrolling",
     pagesRequested(network, "/api/v2/airports?").includes(2) && (await rowCount()) === PAGE_SIZE,
+  );
+  check(
+    "the list hydrates with no console errors",
+    pageErrors.length === 0,
+    pageErrors.join("\n    "),
   );
 
   // ---- 2. Infinite scroll
@@ -220,11 +240,18 @@ try {
       .join(", "),
   );
 
+  // A deep link is a hard load too: the detail page must hydrate cleanly.
+  await checkCleanLoad(
+    "a detail deep link",
+    `${APP}/airports/SYD`,
+    `!!document.querySelector('[aria-label="Currency"]')`,
+  );
+
   // ---- 5. End of the list (alt dataset: 578 airports = 12 pages)
   await fetch(`${MOCK}/__mock/settings?dataset=alt`, { method: "POST" });
   await page.send("Network.setCacheDisabled", { cacheDisabled: true });
   network.clear();
-  await page.send("Page.reload", { ignoreCache: true });
+  await page.send("Page.navigate", { url: APP });
   await waitForRows(PAGE_SIZE);
   for (
     let i = 0;
@@ -251,6 +278,13 @@ try {
   check(
     "no load-more control is left at the end",
     !(await page.evaluate(`!!document.querySelector('[data-testid="load-more"]')`)),
+  );
+
+  // ---- 6. Nothing went wrong in the page along the way
+  check(
+    "no console errors during the whole run",
+    pageErrors.length === 0,
+    pageErrors.join("\n    "),
   );
 } catch (error) {
   failures.push(String(error));

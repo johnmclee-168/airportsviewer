@@ -135,6 +135,25 @@ export async function connectToPage(debugPort) {
   return { send, on, evaluate, waitFor, close: () => ws.close() };
 }
 
+/**
+ * Records console.error calls and uncaught exceptions in the page, such as React
+ * hydration errors ("Hydration failed…", or minified React error #418).
+ * Call before Runtime.enable so nothing from the first load is missed.
+ */
+export function recordPageErrors(page) {
+  const errors = [];
+  const shorten = (text) => String(text).replace(/\s+/g, " ").slice(0, 200);
+  page.on("Runtime.consoleAPICalled", ({ type, args }) => {
+    if (type === "error") {
+      errors.push(shorten(args.map((arg) => arg.value ?? arg.description ?? "").join(" ")));
+    }
+  });
+  page.on("Runtime.exceptionThrown", ({ exceptionDetails }) => {
+    errors.push(shorten(exceptionDetails.exception?.description ?? exceptionDetails.text));
+  });
+  return errors;
+}
+
 /** Records every request URL the page makes, and the bytes each response took on the wire. */
 export function recordNetwork(page) {
   const requests = [];

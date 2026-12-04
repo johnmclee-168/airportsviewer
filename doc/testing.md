@@ -9,7 +9,7 @@ npm run build && npm run test:e2e-offline     # offline support, end to end, in 
 
 ## Unit tests: one suite per module
 
-There are 345 tests in 39 suites, all in Jest with React Testing Library.
+There are 350 tests in 40 suites, all in Jest with React Testing Library.
 
 | Area           | Module → suite                                                                                                                                                                     |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -35,6 +35,9 @@ Some notes on how the tests work:
   is re-armed after each page.
 - **Controlled timing.** Deferred promises (`deferred()`) hold a response so loading states can
   be asserted. Fake timers cover the search debounce and the hover-intent delay.
+- **Hydration tests.** `useAirportFeed.test.tsx` and `useHydrated.test.tsx` server-render a
+  component with no data, let data arrive, then hydrate with `hydrateRoot`. They assert React
+  reports no recoverable hydration error and shows the data right after.
 - **Contract test.** `src/lib/airports/v2/__tests__/source.test.ts` starts the real Express
   mock as the upstream and checks that upstream mode and emulated mode return identical results
   for list pages, a page past the end, text search and filtered search.
@@ -56,7 +59,7 @@ Current result:
 
 | Statements | Branches | Functions | Lines  |
 | ---------- | -------- | --------- | ------ |
-| 99.94%     | 99.51%   | 100%      | 99.94% |
+| 99.94%     | 99.40%   | 100%      | 99.94% |
 
 The only uncovered branches are `Intl` fallbacks for runtimes without the needed ICU data.
 
@@ -73,7 +76,7 @@ There is no new dependency. The toolkit in `scripts/e2e/cdp.mjs` uses Node's bui
 `WebSocket` and the installed Chrome (`CHROME_PATH` overrides its location; `E2E_VERBOSE=1`
 shows server output).
 
-Checks (24 in total):
+Checks (27 in total):
 
 1. **First paint.** The page shows 50 rows and "7,189 airports". Page 1 is requested once (the
    layout's preload is reused) and is under 20 KB on the wire (about 1.6 KB measured). The v1
@@ -89,6 +92,10 @@ Checks (24 in total):
 5. **End of list.** On the alt dataset (578 airports), with the cache disabled, scrolling
    reaches "That's all 578 airports." There are exactly 12 page requests, no duplicates, and no
    load-more control left.
+6. **No browser errors.** Every console error and uncaught exception is recorded. The list's
+   first load and a deep-linked detail page must hydrate cleanly, and the whole run must end
+   with no errors. This check catches React hydration mismatches (React error #418), which
+   unit tests can't see in a real browser.
 
 Sample run:
 
