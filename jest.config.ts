@@ -14,6 +14,8 @@ const config: Config = {
   testPathIgnorePatterns: ["<rootDir>/node_modules/", "<rootDir>/.next/"],
   collectCoverageFrom: [
     "src/**/*.{ts,tsx}",
+    // The Express mock API's routes; scripts/mock-api-server.mjs only boots it.
+    "scripts/mock-api/**/*.mjs",
     "!src/**/*.d.ts",
     "!src/app/layout.tsx",
     "!src/test/**",
