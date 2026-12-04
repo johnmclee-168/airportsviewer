@@ -50,13 +50,17 @@ export class AirportDetails {
   /** Loads a code unless it is already loaded, missing or loading; retries failures. */
   load(code: string): Promise<DetailEntry> {
     const key = normalize(code);
+    // Someone (e.g. a hover prefetch) already asked: share that request.
     const pending = this.inFlight.get(key);
     if (pending) return pending;
+    // Ready and missing are final for the session; only failures are retried.
     const entry = this.entries.get(key);
     if (entry && entry.status !== "error") return Promise.resolve(entry);
 
+    // Publish "loading" first so the detail screen can show its placeholder.
     this.set(key, LOADING);
     const request = this.loader(key)
+      // Turn every outcome into an entry; nothing is thrown to callers.
       .then(
         (result): DetailEntry =>
           result.value
@@ -69,6 +73,8 @@ export class AirportDetails {
         (error: unknown): DetailEntry => ({ status: "error", error: toAirportsError(error) }),
       )
       .then((settled) => {
+        // Clear the in-flight marker before publishing, so a listener that calls
+        // load() again (e.g. a retry) starts a new request instead of reusing this one.
         this.inFlight.delete(key);
         this.set(key, settled);
         return settled;
@@ -94,16 +100,19 @@ export class AirportDetails {
     if (changed) this.notify();
   }
 
+  /** Stores a new (immutable) entry and tells subscribers. */
   private set(key: string, entry: DetailEntry): void {
     this.entries.set(key, entry);
     this.notify();
   }
 
+  /** Calls every subscriber; each re-reads its own code with peek(). */
   private notify(): void {
     for (const listener of this.listeners) listener();
   }
 }
 
+/** One key per airport whatever the casing or spacing in the URL ("syd" -> "SYD"). */
 function normalize(code: string): string {
   return code.trim().toUpperCase();
 }

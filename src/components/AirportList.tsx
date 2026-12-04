@@ -167,14 +167,18 @@ function AirportResults({
     if (!autoLoad || !sentinel || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(
       (entries) => {
+        // The sentinel is within PREFETCH_MARGIN of the viewport: show the next page.
+        // loadMore() is a no-op while a page is already on its way.
         if (entries.some((entry) => entry.isIntersecting)) loadMore();
       },
+      // Extend the viewport downwards, so loading starts ~2 screens before the end.
       { rootMargin: PREFETCH_MARGIN },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [autoLoad, loadMore, items.length]);
 
+  // For the "Show more (N remaining)" fallback button.
   const remaining = Math.max(0, total - items.length);
 
   return (

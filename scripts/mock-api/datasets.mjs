@@ -69,13 +69,17 @@ const nameAndCode = (raw) => ({ name: raw.airportName, code: raw.airportCode });
 export function prepareDataset(file, body) {
   const records = JSON.parse(body);
   if (!Array.isArray(records)) throw new Error(`mocks/${file} must contain a JSON array`);
+  // Sort once into listing order (the file is in code order); every v2 page is a slice of this.
   const ordered = [...records].sort((a, b) => byNameThenCode(nameAndCode(a), nameAndCode(b)));
   return {
     file,
+    // v1 sends this text untouched (original code order and formatting).
     body,
     count: records.length,
     records: ordered,
+    // Built once so /list pages are slices, with no per-request mapping.
     summaries: ordered.map(toSummary),
+    // Accent/case folding done once; each search is then a single cheap pass.
     index: createSearchIndex(ordered, searchFieldsOf),
   };
 }

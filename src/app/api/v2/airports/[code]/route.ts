@@ -13,10 +13,13 @@ const AIRPORT_CODE = /^[A-Za-z0-9]{3}$/;
 
 export async function GET(request: Request, ctx: RouteContext<"/api/v2/airports/[code]">) {
   await connection();
+  // Next.js 16: route params arrive as a promise.
   const code = (await ctx.params).code.trim().toUpperCase();
   return handleV2Request(request, async (source) => {
+    // Reject junk before it reaches the upstream (no lookups for "../x" or long strings).
     if (!AIRPORT_CODE.test(code)) return badRequest("code must be a 3-character airport code");
     const airport = await source.detail(code);
+    // Not found is a 404 (not cached), so a newly added airport appears without delay.
     return airport
       ? { body: { airport } }
       : { status: 404, body: { error: `No airport with code "${code}"` } };

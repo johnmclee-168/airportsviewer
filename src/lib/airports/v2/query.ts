@@ -85,12 +85,17 @@ function parseInteger(
 ): number | null {
   const text = raw?.trim();
   if (!text) return fallback;
+  // Digits only: rejects "-1", "1.5", "2e3" and "0x10", which Number() would accept.
   if (!/^\d+$/.test(text)) return null;
   const value = Number(text);
   return value >= min && value <= max ? value : null;
 }
 
-/** Validates `page` (default 1) and `pageSize` (default 50, at most 200). */
+/**
+ * Validates `page` (default 1) and `pageSize` (default 50, at most 200).
+ * There is deliberately no upper bound on `page`: a page past the end is a
+ * valid request that returns no items (see paginate()).
+ */
 export function parsePageRequest(read: ParamReader): Parsed<PageRequest> {
   const page = parseInteger(read("page"), 1, 1, Number.MAX_SAFE_INTEGER);
   if (page === null) return { ok: false, error: "page must be a positive integer" };
@@ -101,6 +106,7 @@ export function parsePageRequest(read: ParamReader): Parsed<PageRequest> {
   return { ok: true, value: { page, pageSize } };
 }
 
+/** Type guard for the `type` filter values. */
 export function isAirportType(value: string): value is AirportType {
   return (AIRPORT_TYPES as readonly string[]).includes(value);
 }
@@ -114,6 +120,7 @@ function parseTwoLetterCode(raw: string | undefined): string | null | false {
 
 /** Validates the search parameters `q`, `country`, `region` and `type`. */
 export function parseSearchFilters(read: ParamReader): Parsed<SearchFilters> {
+  // Bounded so one request can't make the server fold and scan a huge needle.
   const q = (read("q") ?? "").trim();
   if (q.length > MAX_QUERY_LENGTH) {
     return { ok: false, error: `q must be at most ${MAX_QUERY_LENGTH} characters` };
@@ -122,6 +129,7 @@ export function parseSearchFilters(read: ParamReader): Parsed<SearchFilters> {
   if (country === false) return { ok: false, error: "country must be a 2-letter ISO code" };
   const region = parseTwoLetterCode(read("region"));
   if (region === false) return { ok: false, error: "region must be a 2-letter region code" };
+  // Case-insensitive ("Domestic" works); an empty value means no filter.
   const type = read("type")?.trim().toLowerCase() || null;
   if (type !== null && !isAirportType(type)) {
     return { ok: false, error: `type must be one of: ${AIRPORT_TYPES.join(", ")}` };
@@ -129,12 +137,24 @@ export function parseSearchFilters(read: ParamReader): Parsed<SearchFilters> {
   return { ok: true, value: { q, country, region, type } };
 }
 
-/** Slices one page out of an ordered list. Pages past the end are empty, not errors. */
+/**
+ * Slices one page out of an ordered list (offset pagination). Pages past the end
+ * are empty, not errors.
+ *
+ * Example: 7,189 airports, pageSize 50 -> totalPages 144;
+ * page 144 holds items 7,150..7,188 (39 airports) and hasNextPage is false.
+ *
+ * Clients should rely on `hasNextPage` rather than comparing counts, so the rule
+ * for "is there more?" lives in one place.
+ */
 export function paginate<T>(items: readonly T[], { page, pageSize }: PageRequest): Paged<T> {
   const totalItems = items.length;
+  // An empty list has 0 pages, so page 1 of it is "past the end" and empty too.
   const totalPages = Math.ceil(totalItems / pageSize);
+  // Page 1 starts at index 0; page N at (N - 1) * pageSize.
   const start = (page - 1) * pageSize;
   return {
+    // slice() clamps to the array: a short last page or an empty page past the end.
     data: items.slice(start, start + pageSize),
     pagination: {
       page,
@@ -152,7 +172,11 @@ export function foldText(value: string): string {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
 }
 
-/** The listing order of every v2 endpoint: airport name, then code to break ties. */
+/**
+ * The listing order of every v2 endpoint: airport name, then code to break ties.
+ * A total order matters for pagination: if two airports compared equal, their
+ * order could differ between requests and an airport could jump between pages.
+ */
 export function byNameThenCode(
   a: { name: string; code: string },
   b: { name: string; code: string },
@@ -163,6 +187,7 @@ export function byNameThenCode(
 /** Search rank: 0 exact code, 1 name or city starts with the text, 2 every word found. */
 export type MatchRank = 0 | 1 | 2;
 
+/** One record of the index, with its search fields folded ahead of time. */
 interface IndexedEntry<T> {
   item: T;
   fields: SearchFields;
@@ -181,6 +206,10 @@ export interface SearchIndex<T> {
   find(code: string): T | undefined;
 }
 
+/**
+ * How well an entry matches the folded search text, or null for no match.
+ * `words` is the text split on spaces, so word order doesn't matter for rank 2.
+ */
 function rankEntry(
   entry: IndexedEntry<unknown>,
   needle: string,
@@ -191,6 +220,7 @@ function rankEntry(
   return words.every((word) => entry.haystack.includes(word)) ? 2 : null;
 }
 
+/** True if the record passes every filter that is set (null filters pass everything). */
 function matchesFilters(fields: SearchFields, filters: SearchFilters): boolean {
   if (filters.country && fields.countryCode.toUpperCase() !== filters.country) return false;
   if (filters.region && fields.regionCode.toUpperCase() !== filters.region) return false;
@@ -221,16 +251,22 @@ export function createSearchIndex<T>(
       haystack: `${code} ${name} ${city} ${foldText(fields.countryName)}`,
     };
   });
+  // Codes are unique in the data, so a Map gives O(1) detail lookups.
   const byCode = new Map(entries.map((entry) => [entry.code, entry.item]));
 
   return {
     size: entries.length,
+    /**
+     * One pass over the index: apply the filters, rank text matches, then sort by
+     * rank. The result is the full ordered match list; paginate() cuts the page.
+     */
     search(filters) {
       const needle = foldText(filters.q);
       const words = needle.split(/\s+/).filter(Boolean);
       const matches: { item: T; rank: MatchRank; position: number }[] = [];
       entries.forEach((entry, position) => {
         if (!matchesFilters(entry.fields, filters)) return;
+        // Filters only (no text): everything that passes, in listing order.
         const rank = needle ? rankEntry(entry, needle, words) : 2;
         if (rank !== null) matches.push({ item: entry.item, rank, position });
       });
@@ -238,6 +274,7 @@ export function createSearchIndex<T>(
       matches.sort((a, b) => a.rank - b.rank || a.position - b.position);
       return matches.map((match) => match.item);
     },
+    /** Detail lookup by code; codes are indexed lower-case. */
     find(code) {
       return byCode.get(code.trim().toLowerCase());
     },
@@ -246,6 +283,7 @@ export function createSearchIndex<T>(
 
 /** Builds a query string for a v2 request, leaving out empty values. */
 export function toQueryString(params: Record<string, string | number | null | undefined>): string {
+  // URLSearchParams handles encoding ("new york" -> "new+york").
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== null && value !== undefined && value !== "") search.set(key, String(value));

@@ -16,8 +16,11 @@ export async function GET(request: Request) {
   // Always resolve at request time; never prerender upstream data at build.
   await connection();
   return handleV2Request(request, async (source, read) => {
+    // ?page= (default 1) and ?pageSize= (default 50, max 200); anything else is a 400.
     const page = parsePageRequest(read);
     if (!page.ok) return badRequest(page.error);
+    // { airports: AirportSummary[], pagination }; the client keeps asking for
+    // page + 1 while pagination.hasNextPage is true.
     return { body: await source.list(page.value) };
   });
 }
