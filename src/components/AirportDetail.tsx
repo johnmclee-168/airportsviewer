@@ -6,6 +6,9 @@
  * timezone (with live local time) and location (DMS + decimal coordinates,
  * elevation, region, Google Maps link). A full-width button returns to the list.
  * The page slides in from the right and the cards cascade in after it.
+ *
+ * AirportHero and BackLink are exported for AirportDetailPlaceholder, which
+ * shows the same header from the list summary while the details load.
  */
 import type { ReactNode } from "react";
 import { useNow } from "@/hooks/useNow";
@@ -17,7 +20,8 @@ import {
   getTimezoneInfo,
   googleMapsUrl,
 } from "@/lib/airports/format";
-import type { Airport } from "@/lib/airports/types";
+import type { Airport, NamedCode } from "@/lib/airports/types";
+import type { AirportSummary } from "@/lib/airports/v2/types";
 
 export interface AirportDetailProps {
   airport: Airport;
@@ -34,40 +38,11 @@ export function AirportDetail({ airport, onBack }: AirportDetailProps) {
     airport.regional && "Regional",
     airport.eticketable && "E-ticketing",
   ].filter((badge): badge is string => Boolean(badge));
-  const place = [
-    airport.city.name !== airport.name ? airport.city.name : null,
-    airport.state?.name,
-    airport.country.name,
-  ]
-    .filter(Boolean)
-    .join(", ");
 
   return (
     <article aria-labelledby="airport-name" className="flex animate-slide-in-right flex-col gap-4">
       <BackLink onBack={onBack} />
-
-      <header className="overflow-hidden rounded-2xl bg-brand text-white shadow-md">
-        <div className="flex items-start gap-4 p-5 sm:p-6">
-          <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-xl bg-white/15 font-mono text-2xl font-bold tracking-wider">
-            {airport.code}
-          </div>
-          <div className="min-w-0">
-            <h1 id="airport-name" className="text-2xl leading-tight font-semibold tracking-tight">
-              {airport.name}
-            </h1>
-            <p className="mt-1 text-white/85">{place}</p>
-          </div>
-        </div>
-        {badges.length > 0 && (
-          <ul aria-label="Airport type" className="flex flex-wrap gap-2 px-5 pb-5 sm:px-6">
-            {badges.map((badge) => (
-              <li key={badge} className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
-                {badge}
-              </li>
-            ))}
-          </ul>
-        )}
-      </header>
+      <AirportHero airport={airport} badges={badges} />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <DetailCard title="Currency" icon={<CurrencyIcon />} enterDelayMs={80}>
@@ -142,7 +117,52 @@ export function AirportDetail({ airport, onBack }: AirportDetailProps) {
   );
 }
 
-function BackLink({ onBack }: { onBack: () => void }) {
+/** "City, State, Country", leaving out the city when it is the airport's own name. */
+export function placeOf(airport: AirportSummary & { state?: NamedCode | null }): string {
+  return [
+    airport.city.name !== airport.name ? airport.city.name : null,
+    airport.state?.name,
+    airport.country.name,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** Red header card with the code, name, place and (when known) type badges. */
+export function AirportHero({
+  airport,
+  badges = [],
+}: {
+  airport: AirportSummary & { state?: NamedCode | null };
+  badges?: string[];
+}) {
+  return (
+    <header className="overflow-hidden rounded-2xl bg-brand text-white shadow-md">
+      <div className="flex items-start gap-4 p-5 sm:p-6">
+        <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-xl bg-white/15 font-mono text-2xl font-bold tracking-wider">
+          {airport.code}
+        </div>
+        <div className="min-w-0">
+          <h1 id="airport-name" className="text-2xl leading-tight font-semibold tracking-tight">
+            {airport.name}
+          </h1>
+          <p className="mt-1 text-white/85">{placeOf(airport)}</p>
+        </div>
+      </div>
+      {badges.length > 0 && (
+        <ul aria-label="Airport type" className="flex flex-wrap gap-2 px-5 pb-5 sm:px-6">
+          {badges.map((badge) => (
+            <li key={badge} className="rounded-full bg-white/15 px-3 py-1 text-xs font-medium">
+              {badge}
+            </li>
+          ))}
+        </ul>
+      )}
+    </header>
+  );
+}
+
+export function BackLink({ onBack }: { onBack: () => void }) {
   return (
     <button
       type="button"

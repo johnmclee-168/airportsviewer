@@ -44,6 +44,8 @@ export interface FeedSnapshot {
   error: AirportsError | null;
   /** Set when some shown pages came from the offline cache: the oldest save time and why. */
   stale: { savedAt: number; reason: AirportsError | null } | null;
+  /** When the oldest shown page was fetched from the network (epoch ms); null before any. */
+  loadedAt: number | null;
 }
 
 export interface AirportFeedOptions {
@@ -61,6 +63,7 @@ const INITIAL: FeedSnapshot = {
   pending: null,
   error: null,
   stale: null,
+  loadedAt: null,
 };
 
 /** Merges the stale markers of two page results, keeping the oldest save time. */
@@ -210,12 +213,10 @@ export class AirportFeed {
     const fresh = result.value.airports.filter((airport) => !this.codes.has(airport.code));
     for (const airport of fresh) this.codes.add(airport.code);
     this.pagesLoaded = result.value.pagination.page;
-    this.show(
-      fresh,
-      [...this.snapshot.items, ...fresh],
-      result,
-      mergeStale(this.snapshot.stale, result),
-    );
+    this.show(fresh, [...this.snapshot.items, ...fresh], result, {
+      stale: mergeStale(this.snapshot.stale, result),
+      loadedAt: Math.min(this.snapshot.loadedAt ?? result.savedAt, result.savedAt),
+    });
   }
 
   private replace(results: Fetched<AirportPageBody>[]): void {
@@ -231,7 +232,8 @@ export class AirportFeed {
       stale = mergeStale(stale, result);
     }
     this.pagesLoaded = results.length;
-    this.show(items, items, results[results.length - 1], stale);
+    const loadedAt = Math.min(...results.map((result) => result.savedAt));
+    this.show(items, items, results[results.length - 1], { stale, loadedAt });
   }
 
   /** Publishes loaded items; `last` is the most recent page, which decides hasMore. */
@@ -239,7 +241,7 @@ export class AirportFeed {
     fresh: readonly AirportSummary[],
     items: readonly AirportSummary[],
     last: Fetched<AirportPageBody>,
-    stale: FeedSnapshot["stale"],
+    age: Pick<FeedSnapshot, "stale" | "loadedAt">,
   ): void {
     const { pagination } = last.value;
     this.update({
@@ -249,7 +251,7 @@ export class AirportFeed {
       hasMore: pagination.hasNextPage,
       pending: null,
       error: null,
-      stale,
+      ...age,
     });
     if (fresh.length) this.options.onItems?.(fresh);
     if (pagination.hasNextPage) this.readAhead(pagination.page + 1);

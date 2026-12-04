@@ -6,14 +6,20 @@
  * RefreshIndicator shows background refreshes, ConnectivityBanner flags
  * offline/stale data and ServiceWorkerRegistrar enables
  * the offline app shell in production.
+ *
+ * It also preloads the first page of the airport list (GET /api/v2/airports,
+ * ~6 KB): the browser starts that request while it is still downloading the
+ * JavaScript, and AirportsProvider's fetch of the same URL picks up the response.
  */
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { preload } from "react-dom";
 import { AppHeader } from "@/components/AppHeader";
 import { ConnectivityBanner } from "@/components/ConnectivityBanner";
 import { RefreshIndicator } from "@/components/RefreshIndicator";
 import { ServiceWorkerRegistrar } from "@/components/ServiceWorkerRegistrar";
 import { AirportsProvider } from "@/context/AirportsProvider";
+import { BROWSE_QUERY, pageUrl } from "@/lib/airports/v2/client";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -38,6 +44,8 @@ export const viewport: Viewport = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  // Same URL, mode and credentials as the provider's fetch, so the browser reuses it.
+  preload(pageUrl(BROWSE_QUERY, 1), { as: "fetch", crossOrigin: "anonymous" });
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">

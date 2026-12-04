@@ -53,6 +53,7 @@ describe("AirportFeed", () => {
       pending: null,
       error: null,
       stale: null,
+      loadedAt: expect.any(Number),
     });
     expect(codes(feed)).toEqual(["A000", "A001"]);
   });
@@ -167,6 +168,7 @@ describe("AirportFeed", () => {
     await feed.loadMore(); // fresh page 2 does not clear it
     await feed.loadMore(); // page 3 is newer, so the oldest time stays
     expect(feed.getSnapshot().stale).toEqual({ savedAt: 1000, reason: offline });
+    expect(feed.getSnapshot().loadedAt).toBe(1000);
   });
 
   it("skips airports already shown if pages overlap", async () => {
@@ -220,6 +222,7 @@ describe("AirportFeed", () => {
       await api.respond(2);
       await reloading;
       expect(feed.getSnapshot()).toMatchObject({ pending: null, stale: null, hasMore: true });
+      expect(feed.getSnapshot().loadedAt).toEqual(expect.any(Number));
       expect(codes(feed)).toEqual(["A000", "A001", "A002", "A003"]);
     });
 

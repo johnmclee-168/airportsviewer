@@ -1,19 +1,17 @@
 /**
- * Browser-side fetcher for the app's own /api routes (v1 and v2).
+ * Browser-side JSON fetching for the app's own /api routes (used by the v2
+ * client in ./v2/client.ts).
  *
  * Every failure is converted into an `AirportsError` with a `kind`, so the UI
  * can show a specific, human-friendly message (offline vs. timeout vs. server
  * error) instead of a raw exception.
  *
- * Each request is logged to the browser console with its status, duration and
- * the server's data source (the X-Airports-Source header), e.g.
- *   [airports] GET /api/airports -> 200 in 412ms, 7189 airports
- *              (source: live https://api.qantas.com/flight/refData/airport)
- * The browser itself never calls the Qantas API; the server route does.
+ * Each request is logged to the browser console with its status, duration, a
+ * summary and the server's data source (the X-Airports-Source header), e.g.
+ *   [airports] GET /api/v2/airports?page=1&pageSize=50 -> 200 in 38ms,
+ *              page 1/144, 50 of 7189 airports (source: v2 emulated over live ...)
+ * The browser itself never calls the Qantas API; the server routes do.
  */
-import type { Airport } from "./types";
-
-export const AIRPORTS_ENDPOINT = "/api/airports";
 export const REQUEST_TIMEOUT_MS = 20_000;
 
 export type AirportsErrorKind = "offline" | "timeout" | "network" | "server" | "invalid";
@@ -131,20 +129,6 @@ export async function requestJson<T>(url: string, options: RequestJsonOptions<T>
   const summary = describe ? `, ${describe(body)}` : "";
   log("info", `GET ${url} -> ${response.status} in ${elapsed()}${summary} ${source}`);
   return body;
-}
-
-function hasAirportsArray(body: unknown): body is { airports: Airport[] } {
-  return Array.isArray((body as { airports?: unknown } | null)?.airports);
-}
-
-/** v1: the whole airport list from GET /api/airports. */
-export async function fetchAirports(signal?: AbortSignal): Promise<Airport[]> {
-  const body = await requestJson(AIRPORTS_ENDPOINT, {
-    signal,
-    validate: hasAirportsArray,
-    describe: (b) => `${b.airports.length} airports`,
-  });
-  return body.airports;
 }
 
 /** Normalises any thrown value into an AirportsError for display. */

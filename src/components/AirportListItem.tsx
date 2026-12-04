@@ -5,15 +5,26 @@
  * with the IATA code and city as secondary detail. The row is a full-width
  * link to the airport detail page; the last tapped row is highlighted and
  * marked aria-current so it stands out when the user returns to the list.
+ *
+ * Speed: the row asks for the airport's details before it is tapped (after a
+ * short mouse hover, on keyboard focus, or as soon as a finger or button goes
+ * down), so the detail page usually opens with its data already loaded. Rows
+ * use `content-visibility: auto`, so the browser skips layout and paint for
+ * rows far off screen however many pages have been loaded.
  */
 import Link from "next/link";
-import { memo } from "react";
-import type { Airport } from "@/lib/airports/types";
+import { memo, useEffect, useRef } from "react";
+import type { AirportSummary } from "@/lib/airports/v2/types";
+
+/** A hover shorter than this is just the pointer passing over. */
+export const HOVER_INTENT_MS = 80;
 
 export interface AirportListItemProps {
-  airport: Airport;
+  airport: AirportSummary;
   selected: boolean;
-  onSelect: (airport: Airport) => void;
+  onSelect: (airport: AirportSummary) => void;
+  /** Called with the code when the user looks likely to open this airport. */
+  onPrefetch?: (code: string) => void;
   /** Entrance animation delay, used to cascade rows in. */
   enterDelayMs?: number;
 }
@@ -22,13 +33,28 @@ function AirportListItemComponent({
   airport,
   selected,
   onSelect,
+  onPrefetch,
   enterDelayMs = 0,
 }: AirportListItemProps) {
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  const prefetch = () => onPrefetch?.(airport.code);
+
   return (
-    <li className="animate-fade-in-up" style={{ animationDelay: `${enterDelayMs}ms` }}>
+    <li
+      className="animate-fade-in-up [contain-intrinsic-size:auto_4rem] [content-visibility:auto]"
+      style={{ animationDelay: `${enterDelayMs}ms` }}
+    >
       <Link
         href={`/airports/${encodeURIComponent(airport.code)}`}
         onClick={() => onSelect(airport)}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse")
+            hoverTimer.current = setTimeout(prefetch, HOVER_INTENT_MS);
+        }}
+        onPointerLeave={() => clearTimeout(hoverTimer.current)}
+        onPointerDown={prefetch}
+        onFocus={prefetch}
         aria-current={selected ? "true" : undefined}
         data-code={airport.code}
         className={[

@@ -1,21 +1,25 @@
 "use client";
 /**
  * ConnectivityBanner
- * Slim status bar explaining when the app is showing saved (cached) airports:
- * either because the device is offline, or because the latest refresh failed.
- * Offers a retry when online. Renders nothing while everything is fresh.
+ * Slim status bar explaining when the app is showing saved airports: either
+ * because the device is offline, or because some list pages could not be
+ * fetched and came from the offline cache. It says how old the list on screen
+ * is and offers a retry when online. Renders nothing while everything is fresh.
  */
 import { useAirports } from "@/context/AirportsProvider";
+import { useFeedSnapshot } from "@/hooks/useAirportFeed";
 import { useNow } from "@/hooks/useNow";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { formatRelativeTime } from "@/lib/time";
 
 export function ConnectivityBanner() {
   const online = useOnlineStatus();
-  const { dataSource, savedAt, refreshError, isFetching, reload } = useAirports();
-  const showingCache = dataSource === "cache" && savedAt !== null;
+  const { feed } = useAirports();
+  const { stale, loadedAt, pending } = useFeedSnapshot(feed);
+  const savedAt = stale?.savedAt ?? loadedAt;
+  const isFetching = pending === "refresh";
 
-  if (online && !(refreshError && showingCache)) return null;
+  if (online && !stale) return null;
 
   return (
     <div
@@ -46,7 +50,7 @@ export function ConnectivityBanner() {
       {online && (
         <button
           type="button"
-          onClick={reload}
+          onClick={() => void feed.reload()}
           disabled={isFetching}
           className="shrink-0 rounded-lg px-2 py-1 font-medium underline disabled:opacity-50"
         >

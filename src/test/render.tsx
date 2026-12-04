@@ -1,33 +1,42 @@
 /**
- * Test helper: renders UI inside an AirportsProvider with an injectable loader.
+ * Test helper: renders UI inside an AirportsProvider backed by an in-memory
+ * fake of the /api/v2 routes (see fakeApi.ts), an in-memory offline cache and
+ * no search debounce, so tests run fast and deterministically.
  */
 import { render, type RenderOptions } from "@testing-library/react";
 import { AirportsProvider } from "@/context/AirportsProvider";
-import { memoryStore, type AirportsStore } from "@/lib/airports/cache";
-import type { Airport } from "@/lib/airports/types";
-import { airports as defaultAirports } from "./fixtures";
+import { memoryCache, type ResponseCache } from "@/lib/airports/v2/responseCache";
+import { fakeApi, type FakeApi } from "./fakeApi";
 
 export interface ProviderRenderOptions extends Omit<RenderOptions, "wrapper"> {
-  loader?: (signal: AbortSignal) => Promise<Airport[]>;
-  store?: AirportsStore;
+  api?: FakeApi;
+  cache?: ResponseCache;
+  searchDelayMs?: number;
 }
 
 export function renderWithAirports(
   ui: React.ReactElement,
   {
-    loader = async () => defaultAirports,
-    store = memoryStore(),
+    api = fakeApi(),
+    cache = memoryCache(),
+    searchDelayMs = 0,
     ...options
   }: ProviderRenderOptions = {},
 ) {
-  return render(ui, {
+  const result = render(ui, {
     wrapper: ({ children }) => (
-      <AirportsProvider loader={loader} store={store}>
+      <AirportsProvider
+        loadPage={api.loadPage}
+        loadDetail={api.loadDetail}
+        cache={cache}
+        searchDelayMs={searchDelayMs}
+      >
         {children}
       </AirportsProvider>
     ),
     ...options,
   });
+  return { ...result, api };
 }
 
 /** A promise you can resolve/reject from the outside, for asserting loading states. */
