@@ -3,10 +3,9 @@
  * Matches (case/accent-insensitive) on airport code, name, city and country.
  */
 import type { Airport } from "./types";
+import { foldText } from "./v2/query";
 
-export function foldText(value: string): string {
-  return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
-}
+export { foldText };
 
 export function filterAirports(airports: Airport[], query: string): Airport[] {
   const needle = foldText(query);
