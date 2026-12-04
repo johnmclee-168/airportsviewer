@@ -119,8 +119,9 @@ doc/                         Pagination design, v2 API reference and testing not
 
 ### Data source and local mock
 
-The browser never calls the Qantas API directly, because it sends no CORS headers. The app
-calls its own route handlers, which fetch the upstream data on the server and normalise it:
+The browser never calls the Qantas API directly. The API has no paging and sends 3.9 MB per
+request; see [the measurements below](#the-real-qantas-api-measured). The app calls its own
+route handlers instead, which fetch the upstream data on the server and normalise it:
 
 - `GET /api/v2/airports?page=&pageSize=`, `/api/v2/airports/search?q=&type=&region=` and
   `/api/v2/airports/[code]` serve the UI one page (or one airport) at a time. They proxy to a
@@ -156,6 +157,63 @@ The source is `live <url>` for the Qantas API, `mock mocks/airports.json`, `upst
 for a custom URL such as the Express mock server, or `simulated-failure`. v2 requests report
 `upstream-v2 <url>` or `v2 emulated over <source>`. The browser never
 calls `api.qantas.com` itself, so the Network tab only ever shows `/api/airports`.
+
+### The real Qantas API, measured
+
+Measured on 5 December 2026 from the development machine with `curl`: five uncompressed and three gzip
+requests to `GET https://api.qantas.com/flight/refData/airport`.
+
+| What                     | Result                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------- |
+| Status, type             | `200`, `application/json;charset=UTF-8`, one JSON array, no envelope                              |
+| Records                  | 7,190 airports in 229 countries (the committed snapshot has 7,189; QBU Bellevue, AU is new)       |
+| Body, uncompressed       | 3,935,186 bytes (~3.9 MB; the app's normalised v1 copy is 2.6 MB)                                 |
+| Body, gzip               | 358,627 bytes (~359 KB, 11:1). Brotli is not offered: `br` gets the uncompressed body             |
+| Time to first byte       | 86–300 ms (DNS ~4 ms, TCP ~18 ms, TLS ~44 ms)                                                     |
+| Total time, gzip         | 169–219 ms                                                                                        |
+| Total time, uncompressed | 0.69–1.39 s                                                                                       |
+| Caching                  | `Cache-Control: max-age=900` (15 minutes); no `ETag` or `Last-Modified`, so no cheap revalidation |
+| CORS                     | `Access-Control-Allow-Origin: *`; the preflight allows `GET` only                                 |
+| Paging, lookup           | None: `?page=2&pageSize=50` returns the full 3.9 MB, and `/SYD` is a 404                          |
+| Other                    | Sets Akamai Bot Manager cookies (`_abck`, `bm_sz`); HSTS and `nosniff` headers                    |
+
+The data quirks the normaliser handles are all still present in the live payload:
+
+- 316 records have no hemisphere and 0/0 radians (unknown location);
+- 3,716 records have elevation `-99999` (unknown);
+- 14 records have no city name;
+- 6,722 records have no state.
+
+What this means for the app:
+
+- **Pagination has to be built on top.** The real endpoint has no paging, search or
+  single-airport lookup. Any client of it receives the full 3.9 MB (359 KB gzipped) every
+  time. That is why the `/api/v2` routes fetch it once on the server, memoise it, and serve
+  ~1 KB pages, searches and details from memory (see [doc/v2-api.md](doc/v2-api.md)).
+- **Compression matters.** Gzip cuts the server's fetch from about 1 s to about 0.2 s. Node's
+  `fetch` asks for gzip by default.
+- **The server memo outlives the upstream cache.** The app memoises the list for 1 hour, while
+  the upstream allows 15 minutes. Airports change rarely (one addition since the snapshot), so
+  the hour is a deliberate trade-off; lower `CACHE_TTL_MS` in `src/lib/airports/source.ts` to
+  follow the upstream exactly.
+- **CORS is now open.** A browser could call the API directly, but the proxy still earns its
+  place:
+  - the browser would download 359 KB gzipped and parse 3.9 MB before showing anything,
+    against ~1 KB per page;
+  - there is no paging upstream;
+  - the server normalises the data's quirks once;
+  - the browser is kept away from the bot-protection cookies.
+- **The mock snapshot is one airport behind.** Run `npm run mock:refresh` (and
+  `npm run mock:build-alt`) to update it.
+
+To re-measure:
+
+```bash
+URL=https://api.qantas.com/flight/refData/airport
+curl -s -o /dev/null -w "%{http_code} %{size_download}B ttfb=%{time_starttransfer}s total=%{time_total}s\n" "$URL"
+curl -s -o /dev/null -H "Accept-Encoding: gzip" -w "gzip %{size_download}B total=%{time_total}s\n" "$URL"
+curl -s -D - -o /dev/null -H "Origin: http://localhost:3000" "$URL" | grep -iE "cache-control|access-control"
+```
 
 ### Express mock API server (simulate a slow API)
 
@@ -341,8 +399,10 @@ search, and open airports. `npm run test:e2e-offline` automates this flow and ch
   snapshot has a currency (Antarctica has none).
 - **Timezone** shows the IANA zone, the current local time (refreshed every 30s) and the UTC
   offset. `Intl` handles daylight saving.
-- **Proxy route rather than calling the API from the browser**, which is required by CORS.
-  It also lets the server trim and normalise the payload and cache it for an hour.
+- **Proxy route rather than calling the API from the browser.** The API originally sent no
+  CORS headers. As of December 2026 it allows any origin, but the proxy still lets the server
+  fetch the 3.9 MB list once, normalise it, cache it for an hour and serve small pages (see
+  [the measurements](#the-real-qantas-api-measured)).
 - **Paginated v2 API rather than one big download.** The first screen needs one ~1 KB page
   instead of ~250 KB gzipped (2.6 MB of JSON to parse). Search moves to the server. The real
   Qantas API has no v2, so the app's `/api/v2` routes emulate it over the memoised v1 data,
@@ -395,7 +455,8 @@ This project was built with **Claude Code** (Anthropic) as a pair programmer:
   Next.js 16 docs to pick up API changes, e.g. `error.tsx` now receives `retry()`, and
   `useParams()` needs a Suspense boundary under Cache Components.
 - **Data analysis:** inspected the real API payload to find the quirks listed above
-  (coordinate format, sentinels, missing fields, no CORS headers, no currency field).
+  (coordinate format, sentinels, missing fields, CORS headers, no currency field), and
+  re-measured the live endpoint's size, timing, caching and CORS for the README.
 - **Implementation and tests:** wrote the components, data layer and unit tests stage by
   stage, running build, lint and tests before each commit.
 - **Debugging and verification:** drove the app in a browser to check mobile and desktop

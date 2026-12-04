@@ -6,7 +6,7 @@ Two layers serve v2. The browser only ever talks to the second.
    for a paginated Qantas endpoint that does not exist yet. It answers in the Qantas record
    shape.
 2. **App v2**: the Next.js route handlers under `/api/v2/airports`. They are same-origin
-   (Qantas sends no CORS headers), validate input, normalise records into the shape the UI
+   (the Qantas API has no paging and sends 3.9 MB per request), validate input, normalise records into the shape the UI
    uses, and either proxy to the upstream v2 or emulate it.
 
 Both layers apply the same rules from `src/lib/airports/v2/query.ts`.

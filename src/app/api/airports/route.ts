@@ -1,7 +1,7 @@
 /**
  * GET /api/airports
- * Same-origin proxy for the Qantas airports API (the upstream sends no CORS
- * headers). Returns normalised airports as `{ airports: Airport[] }`, or a
+ * Same-origin proxy for the Qantas airports API, which has no paging and sends
+ * ~3.9 MB per request (see "The real Qantas API, measured" in the README). Returns normalised airports as `{ airports: Airport[] }`, or a
  * 502 `{ error }` payload when the upstream fails. Both responses carry an
  * `X-Airports-Source` header (e.g. "live https://api.qantas.com/...") so the
  * browser console can show where the data came from.
