@@ -4,6 +4,7 @@
  *
  * Routes:
  *   GET  /flight/refData/airport   v1: the whole dataset, same path and shape as Qantas
+ *   GET  /v2/flight/refData/airport/...  v2: paginated list, search and detail (v2.mjs)
  *   GET  /__mock/settings          current dataset, delay and airport counts
  *   POST /__mock/settings          change the default dataset and/or delay
  *   GET  /health                   liveness check with the current settings
@@ -12,22 +13,15 @@
  * overrides it) and is tagged with an X-Mock-Dataset header.
  */
 import express from "express";
+import { sendAfterDelay } from "./respond.mjs";
 import { DATASET_NAMES, resolveOptions } from "./settings.mjs";
+import { createV2Router, V2_AIRPORTS_PATH } from "./v2.mjs";
 
 export const AIRPORTS_PATH = "/flight/refData/airport";
 
 /**
- * Sends a response after `delayMs`. If the client disconnects first (for example
- * the app's upstream timeout fires), the pending timer is cancelled.
- */
-export function sendAfterDelay(res, delayMs, send) {
-  const timer = setTimeout(send, delayMs);
-  res.on("close", () => clearTimeout(timer));
-}
-
-/**
  * @param {object} options
- * @param {Record<string, {file: string, body: string, count: number}>} options.datasets
+ * @param {Record<string, import("./datasets.mjs").Dataset>} options.datasets
  * @param {{delayMs: number, dataset: string}} options.settings  Mutable defaults.
  * @param {(message: string) => void} [options.log]
  */
@@ -72,6 +66,8 @@ export function createMockApiApp({ datasets, settings, log = console.log }) {
     });
   });
 
+  app.use(V2_AIRPORTS_PATH, createV2Router({ datasets, requestOptions }));
+
   // Inspect or change the default dataset and delay without restarting the server.
   app.get("/__mock/settings", (_req, res) => {
     res.json(describeSettings());
@@ -90,7 +86,9 @@ export function createMockApiApp({ datasets, settings, log = console.log }) {
   });
 
   app.use((_req, res) => {
-    res.status(404).json({ error: `Not found. Try GET ${AIRPORTS_PATH}` });
+    res
+      .status(404)
+      .json({ error: `Not found. Try GET ${AIRPORTS_PATH} or GET ${V2_AIRPORTS_PATH}/list` });
   });
 
   return app;

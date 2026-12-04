@@ -106,6 +106,8 @@ describe("unknown routes", () => {
   it("answer 404 with a hint", async () => {
     const response = await get("/nope");
     expect(response.status).toBe(404);
-    expect(await response.json()).toEqual({ error: "Not found. Try GET /flight/refData/airport" });
+    expect(await response.json()).toEqual({
+      error: "Not found. Try GET /flight/refData/airport or GET /v2/flight/refData/airport/list",
+    });
   });
 });

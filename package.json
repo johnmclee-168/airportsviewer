@@ -18,7 +18,7 @@
     "prepare": "husky",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "mock:server": "node scripts/mock-api-server.mjs",
+    "mock:server": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/mock-api-server.mjs",
     "dev:mock-server": "AIRPORTS_UPSTREAM_URL=http://localhost:4000/flight/refData/airport next dev",
     "mock:build-alt": "node scripts/build-alt-mock.mjs"
   },

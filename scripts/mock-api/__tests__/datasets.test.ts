@@ -4,8 +4,8 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadDatasets, prepareDataset } from "../datasets.mjs";
-import { rawAirports } from "@/test/fixtures";
+import { loadDatasets, prepareDataset, searchFieldsOf, toSummary } from "../datasets.mjs";
+import { rawAirports, rawLondon, rawUnknownLocation } from "@/test/fixtures";
 
 describe("prepareDataset", () => {
   it("keeps the raw text and counts the airports", () => {
@@ -17,10 +17,64 @@ describe("prepareDataset", () => {
     });
   });
 
+  it("orders records by name for v2 and indexes them for search", () => {
+    const dataset = prepareDataset("airports.json", JSON.stringify(rawAirports));
+    expect(dataset.records.map((a: { airportCode: string }) => a.airportCode)).toEqual([
+      "AAB",
+      "LHR",
+      "SYD",
+    ]);
+    expect(dataset.summaries[1]).toEqual(toSummary(rawLondon));
+    expect(dataset.index.find("syd")).toBe(dataset.records[2]);
+  });
+
   it("rejects a file that is not a JSON array", () => {
     expect(() => prepareDataset("bad.json", "{}")).toThrow(
       "mocks/bad.json must contain a JSON array",
     );
+  });
+});
+
+describe("searchFieldsOf", () => {
+  it("maps a raw record onto the search fields", () => {
+    expect(searchFieldsOf(rawLondon)).toEqual({
+      code: "LHR",
+      name: "London (Heathrow)",
+      city: "London",
+      countryCode: "GB",
+      countryName: "United Kingdom",
+      regionCode: "EU",
+      international: true,
+      domestic: false,
+      regional: false,
+    });
+  });
+
+  it("tolerates missing nested objects", () => {
+    expect(searchFieldsOf({ airportCode: "XXX", airportName: "Bare" })).toMatchObject({
+      city: "Bare",
+      countryCode: "",
+      countryName: "",
+      regionCode: "",
+      international: false,
+    });
+  });
+});
+
+describe("toSummary", () => {
+  it("keeps only what a list row needs, in the full record's shape", () => {
+    expect(toSummary(rawUnknownLocation)).toEqual({
+      airportCode: "ZZZ",
+      airportName: "Mystery Field",
+      city: { cityCode: "ZZZ", cityName: undefined },
+      country: { countryCode: "XX", countryName: "Nowhere" },
+    });
+    expect(toSummary({ airportCode: "XXX", airportName: "Bare" })).toEqual({
+      airportCode: "XXX",
+      airportName: "Bare",
+      city: { cityCode: undefined, cityName: undefined },
+      country: { countryCode: undefined, countryName: undefined },
+    });
   });
 });
 
