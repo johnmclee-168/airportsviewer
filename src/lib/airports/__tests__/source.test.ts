@@ -8,6 +8,7 @@ import {
   resetAirportsMemo,
   resolveSource,
   resolveUpstreamUrl,
+  simulateUpstream,
   UpstreamError,
   type SourceEnv,
 } from "../source";
@@ -68,6 +69,32 @@ describe("getAirports (mock)", () => {
     expect(airports.length).toBeGreaterThan(1000);
     expect(airports.find((a) => a.code === "SYD")?.country.name).toBe("Australia");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("parses the snapshot once and reuses the same list", async () => {
+    const first = await getAirports({ AIRPORTS_SOURCE: "mock" });
+    expect(await getAirports({ AIRPORTS_SOURCE: "mock" })).toBe(first);
+    resetAirportsMemo();
+    expect(await getAirports({ AIRPORTS_SOURCE: "mock" })).not.toBe(first);
+  });
+});
+
+describe("simulateUpstream", () => {
+  it("does nothing by default", async () => {
+    await expect(simulateUpstream({})).resolves.toBeUndefined();
+  });
+
+  it("waits for AIRPORTS_MOCK_DELAY_MS before answering", async () => {
+    const started = Date.now();
+    await simulateUpstream({ AIRPORTS_MOCK_DELAY_MS: "30" });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+  });
+
+  it("throws a 503 when AIRPORTS_SIMULATE_FAILURE=1", async () => {
+    await expect(simulateUpstream({ AIRPORTS_SIMULATE_FAILURE: "1" })).rejects.toMatchObject({
+      name: "UpstreamError",
+      status: 503,
+    });
   });
 });
 
