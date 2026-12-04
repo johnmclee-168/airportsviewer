@@ -21,6 +21,10 @@ const config: Config = {
     "!src/test/**",
     "!src/**/types.ts",
   ],
+  // `npm run test:coverage` fails if any category drops below 95%.
+  coverageThreshold: {
+    global: { statements: 95, branches: 95, functions: 95, lines: 95 },
+  },
 };
 
 export default createJestConfig(config);

@@ -20,6 +20,14 @@ describe("ErrorState", () => {
     expect(screen.getByText("502: upstream 503")).toBeInTheDocument();
   });
 
+  it("shows details without a status prefix when there is no HTTP status", async () => {
+    render(
+      <ErrorState error={new AirportsError("network", "Failed to fetch")} onRetry={jest.fn()} />,
+    );
+    expect(screen.getByText("Failed to fetch")).toBeInTheDocument();
+    expect(screen.queryByText(/^\d+: /)).not.toBeInTheDocument();
+  });
+
   it("calls onRetry and renders extra actions", async () => {
     const user = userEvent.setup();
     const onRetry = jest.fn();

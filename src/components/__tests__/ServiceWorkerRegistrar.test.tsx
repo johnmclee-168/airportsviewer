@@ -22,6 +22,17 @@ describe("ServiceWorkerRegistrar", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("warns instead of crashing when registration fails", async () => {
+    env.NODE_ENV = "production";
+    const failure = new Error("SecurityError");
+    register.mockRejectedValueOnce(failure);
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    render(<ServiceWorkerRegistrar />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(warn).toHaveBeenCalledWith("Service worker registration failed", failure);
+    warn.mockRestore();
+  });
+
   it("does nothing outside production", () => {
     env.NODE_ENV = "development";
     render(<ServiceWorkerRegistrar />);

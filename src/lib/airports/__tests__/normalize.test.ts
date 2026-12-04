@@ -38,6 +38,19 @@ describe("normalizeAirport", () => {
     expect(normalizeAirport(rawUnknownLocation).location).toBeNull();
   });
 
+  it("returns a null location when the record has no location or broken radians", () => {
+    const noLocation = { ...rawSydney, location: undefined } as unknown as typeof rawSydney;
+    expect(normalizeAirport(noLocation)).toMatchObject({
+      location: null,
+      elevationFt: null,
+    });
+    const broken = {
+      ...rawSydney,
+      location: { ...rawSydney.location, latitudeRadius: Number.NaN },
+    };
+    expect(normalizeAirport(broken).location).toBeNull();
+  });
+
   it("treats the -99999 elevation sentinel as unknown", () => {
     expect(normalizeAirport(rawSydney).elevationFt).toBe(21);
     expect(normalizeAirport(rawArrabury).elevationFt).toBeNull();
