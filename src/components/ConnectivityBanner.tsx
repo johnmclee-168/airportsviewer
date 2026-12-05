@@ -5,14 +5,24 @@
  * either because the device is offline, or because the latest refresh failed.
  * Offers a retry when online. Renders nothing while everything is fresh.
  */
-import { useAirports } from "@/context/AirportsProvider";
+import { useShallow } from "zustand/react/shallow";
+import { useAirportsStore } from "@/context/AirportsProvider";
 import { useNow } from "@/hooks/useNow";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { formatRelativeTime } from "@/lib/time";
 
 export function ConnectivityBanner() {
   const online = useOnlineStatus();
-  const { dataSource, savedAt, refreshError, isFetching, reload } = useAirports();
+  // Not subscribed to `airports` or `query`: typing a search never re-renders this.
+  const { dataSource, savedAt, refreshError, isFetching, reload } = useAirportsStore(
+    useShallow((s) => ({
+      dataSource: s.dataSource,
+      savedAt: s.savedAt,
+      refreshError: s.refreshError,
+      isFetching: s.isFetching,
+      reload: s.reload,
+    })),
+  );
   const showingCache = dataSource === "cache" && savedAt !== null;
 
   if (online && !(refreshError && showingCache)) return null;

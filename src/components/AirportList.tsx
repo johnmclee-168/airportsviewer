@@ -1,7 +1,7 @@
 "use client";
 /**
  * AirportList
- * The master screen. Reads airports from AirportsProvider and renders a
+ * The master screen. Reads airports from the Zustand airports store and renders a
  * searchable list of AirportListItem rows. With ~7,000 airports it renders
  * results in pages (auto-extended by an IntersectionObserver sentinel, with a
  * "Show more" button fallback). Tapping a row opens its detail page and marks it
@@ -9,9 +9,11 @@
  * the user returns.
  */
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { useAirports } from "@/context/AirportsProvider";
+import { useShallow } from "zustand/react/shallow";
+import { useAirportsStore } from "@/context/AirportsProvider";
 import { filterAirports } from "@/lib/airports/filter";
 import type { Airport } from "@/lib/airports/types";
+import { selectStatus } from "@/stores/airportsStore";
 import { AirportListItem } from "./AirportListItem";
 import { ErrorState } from "./ErrorState";
 import { LoadingScreen } from "./LoadingScreen";
@@ -28,8 +30,21 @@ function staggerDelay(index: number): number {
 }
 
 export function AirportList() {
-  const { status, airports, error, reload, selectedCode, selectAirport, query, setQuery } =
-    useAirports();
+  // One subscription for the fields this screen renders. `useShallow` compares the
+  // picked fields one by one, so a fresh object each time does not re-render.
+  const { airports, error, reload, selectedCode, selectAirport, query, setQuery } =
+    useAirportsStore(
+      useShallow((s) => ({
+        airports: s.airports,
+        error: s.error,
+        reload: s.reload,
+        selectedCode: s.selectedCode,
+        selectAirport: s.selectAirport,
+        query: s.query,
+        setQuery: s.setQuery,
+      })),
+    );
+  const status = useAirportsStore(selectStatus);
   const deferredQuery = useDeferredValue(query);
   const results = useMemo(() => filterAirports(airports, deferredQuery), [airports, deferredQuery]);
 

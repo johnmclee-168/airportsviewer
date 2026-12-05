@@ -2,13 +2,15 @@
 /**
  * AirportDetailScreen
  * Container for the /airports/[code] page. Resolves the airport from the URL
- * code using the shared AirportsProvider data, and handles the loading, error
+ * code using the shared airports store, and handles the loading, error
  * and not-found cases. "Back" uses browser history when the user came from the
  * list (preserving scroll and search), otherwise it navigates to "/".
  */
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { useAirports } from "@/context/AirportsProvider";
+import { useShallow } from "zustand/react/shallow";
+import { useAirportsStore } from "@/context/AirportsProvider";
+import { selectStatus } from "@/stores/airportsStore";
 import { AirportDetail } from "./AirportDetail";
 import { ErrorState } from "./ErrorState";
 import { LoadingScreen } from "./LoadingScreen";
@@ -17,7 +19,16 @@ export function AirportDetailScreen() {
   const params = useParams<{ code: string }>();
   const code = decodeURIComponent(params.code ?? "").toUpperCase();
   const router = useRouter();
-  const { status, airports, error, reload, selectedCode, selectAirport } = useAirports();
+  const { airports, error, reload, selectedCode, selectAirport } = useAirportsStore(
+    useShallow((s) => ({
+      airports: s.airports,
+      error: s.error,
+      reload: s.reload,
+      selectedCode: s.selectedCode,
+      selectAirport: s.selectAirport,
+    })),
+  );
+  const status = useAirportsStore(selectStatus);
   const cameFromList = useRef(selectedCode === code);
   const airport = useMemo(() => airports.find((a) => a.code === code), [airports, code]);
 
