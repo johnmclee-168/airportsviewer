@@ -15,6 +15,8 @@ operates from. Built for the Qantas Code Challenge (Web).
 
 - [Next.js 16](https://nextjs.org/) (App Router, Cache Components) + React 19 + TypeScript
 - [Tailwind CSS 4](https://tailwindcss.com/)
+- [Zustand 5](https://zustand.docs.pmnd.rs/) for client state (see
+  [doc/state-management-zustand.md](doc/state-management-zustand.md))
 - Jest + React Testing Library (unit/component tests), headless Chrome over CDP (offline e2e)
 - Husky + commitlint + lint-staged for commit hygiene
 
@@ -82,11 +84,13 @@ src/
     api/airports/route.ts    Same-origin proxy for the Qantas API
     error.tsx, not-found.tsx Route error boundary and 404
   components/                UI components (each file starts with a summary comment)
-  context/AirportsProvider   Client store: fetching, caching, selection, search text
+  context/AirportsProvider   Creates the Zustand store per app; useAirportsStore(selector)
+  stores/airportsStore.ts    Zustand store: fetching, caching, selection, search text
   hooks/                     useNow, useOnlineStatus
   lib/airports/              Types, normaliser, server source, client fetcher, cache,
                              search filter, currency lookup and display formatters
   test/                      Fixtures and render helpers
+doc/                         Design notes (state management with Zustand)
 public/sw.js, offline.html   Service worker and offline fallback page
 mocks/airports.json          Snapshot of the real API (npm run mock:refresh)
 scripts/                     Mock snapshot and offline e2e scripts
@@ -124,8 +128,10 @@ The normaliser (`src/lib/airports/normalize.ts`) handles quirks found in the rea
 
 ### Screens and navigation
 
-`AirportsProvider` lives in the root layout, so the list is fetched once and shared by both
-pages. Tapping a row is a real link to `/airports/{code}`, so deep links, new tabs and
+`AirportsProvider` lives in the root layout and creates one Zustand store
+(`src/stores/airportsStore.ts`), so the list is fetched once and shared by both pages.
+Components read it with `useAirportsStore(selector)` and re-render only when the slice they
+select changes; see [doc/state-management-zustand.md](doc/state-management-zustand.md). Tapping a row is a real link to `/airports/{code}`, so deep links, new tabs and
 refreshes work. The tapped row is remembered and highlighted. **Back** uses browser history
 when you came from the list, which keeps the search text and scroll position. From a deep
 link it goes to `/`.
@@ -201,6 +207,11 @@ search, and open airports. `npm run test:e2e-offline` automates this flow and ch
 - **Client-side data store rather than server-rendered pages.** The whole dataset is needed
   for search and is reused by every page, so it is fetched once. This also makes offline
   support straightforward.
+- **Zustand for that store, created per app instance.** Selectors keep re-renders to the
+  components that use a value (typing a search no longer re-renders the banners), and the
+  loading flow is plain actions that are unit-tested without React. The store is built with
+  `zustand/vanilla` inside a provider rather than as a module-level singleton, so server
+  renders never share state.
 - **The mock snapshot is committed** (~3.9 MB, marked `linguist-generated`). The app can run
   and be tested without the upstream API, and the data-quality tests use real records.
 
