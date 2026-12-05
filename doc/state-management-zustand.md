@@ -14,6 +14,9 @@ follow when changing it.
 
 ## Why Zustand
 
+The full case, with measurements, alternatives and costs, is in
+[why-zustand.md](why-zustand.md). In short:
+
 Before this change, `AirportsProvider` kept everything in `useState`, combined it into one
 `useMemo` object and passed it down through React context. That worked, but:
 

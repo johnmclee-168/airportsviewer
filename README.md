@@ -16,6 +16,7 @@ operates from. Built for the Qantas Code Challenge (Web).
 - [Next.js 16](https://nextjs.org/) (App Router, Cache Components) + React 19 + TypeScript
 - [Tailwind CSS 4](https://tailwindcss.com/)
 - [Zustand 5](https://zustand.docs.pmnd.rs/) for client state (see
+  [doc/why-zustand.md](doc/why-zustand.md) and
   [doc/state-management-zustand.md](doc/state-management-zustand.md))
 - Jest + React Testing Library (unit/component tests), headless Chrome over CDP (offline e2e)
 - Husky + commitlint + lint-staged for commit hygiene
