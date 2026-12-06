@@ -2,7 +2,8 @@
  * RootLayout
  * App-wide HTML shell: loads fonts and global styles, sets viewport/metadata,
  * and renders the sticky AppHeader above a centred, mobile-first content column.
- * AirportsProvider wraps the pages so airport data is fetched once and shared;
+ * AirportsProvider creates the Zustand airports store and wraps the pages so
+ * airport data is fetched once and shared;
  * RefreshIndicator shows background refreshes, ConnectivityBanner flags
  * offline/stale data and ServiceWorkerRegistrar enables
  * the offline app shell in production.

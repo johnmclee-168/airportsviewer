@@ -1,15 +1,22 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { AirportsProvider, useAirports } from "../AirportsProvider";
+import { AirportsProvider, useAirportsStore } from "../AirportsProvider";
+import { selectStatus } from "@/stores/airportsStore";
 import { memoryStore, type AirportsStore } from "@/lib/airports/cache";
 import { AirportsError } from "@/lib/airports/client";
 import type { Airport } from "@/lib/airports/types";
 import { airports, sydney } from "@/test/fixtures";
 import { deferred } from "@/test/render";
 
+/** Whole store plus the derived status, as one value the tests can assert on. */
+function useAirportsView() {
+  const state = useAirportsStore((s) => s);
+  const status = useAirportsStore(selectStatus);
+  return { ...state, status };
+}
 function setup(loader: (signal: AbortSignal) => Promise<Airport[]>, store: AirportsStore) {
-  return renderHook(() => useAirports(), {
+  return renderHook(() => useAirportsView(), {
     wrapper: ({ children }) => (
-      <AirportsProvider loader={loader} store={store}>
+      <AirportsProvider loader={loader} cache={store}>
         {children}
       </AirportsProvider>
     ),

@@ -16,7 +16,7 @@ describe("RefreshIndicator", () => {
     const store = memoryStore();
     await store.write(airports, 1000);
     const request = deferred<Airport[]>();
-    renderWithAirports(<RefreshIndicator />, { store, loader: () => request.promise });
+    renderWithAirports(<RefreshIndicator />, { cache: store, loader: () => request.promise });
 
     expect(
       await screen.findByRole("progressbar", { name: /refreshing airports/i }),

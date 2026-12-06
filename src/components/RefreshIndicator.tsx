@@ -5,10 +5,13 @@
  * being refreshed in the background (data is already on screen, so a full
  * loading screen would be disruptive).
  */
-import { useAirports } from "@/context/AirportsProvider";
+import { useAirportsStore } from "@/context/AirportsProvider";
+import { selectStatus } from "@/stores/airportsStore";
 
 export function RefreshIndicator() {
-  const { isFetching, status } = useAirports();
+  // Two primitive selectors: this re-renders only when either value flips.
+  const isFetching = useAirportsStore((s) => s.isFetching);
+  const status = useAirportsStore(selectStatus);
   if (!isFetching || status !== "success") return null;
   return (
     <div

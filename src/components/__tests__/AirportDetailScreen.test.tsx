@@ -2,7 +2,7 @@ import { act, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useParams, useRouter } from "next/navigation";
 import { AirportDetailScreen } from "../AirportDetailScreen";
-import { useAirports } from "@/context/AirportsProvider";
+import { useAirportsStore } from "@/context/AirportsProvider";
 import { airports } from "@/test/fixtures";
 import { deferred, renderWithAirports } from "@/test/render";
 import { AirportsError } from "@/lib/airports/client";
@@ -19,7 +19,8 @@ function visit(code: string) {
 
 /** Pre-selects an airport, as the list does when a row is tapped. */
 function SelectThenShow({ code }: { code: string }) {
-  const { selectedCode, selectAirport } = useAirports();
+  const selectedCode = useAirportsStore((s) => s.selectedCode);
+  const selectAirport = useAirportsStore((s) => s.selectAirport);
   if (selectedCode !== code) {
     selectAirport(code);
     return null;

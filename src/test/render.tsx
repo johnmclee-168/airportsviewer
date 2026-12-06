@@ -1,5 +1,6 @@
 /**
- * Test helper: renders UI inside an AirportsProvider with an injectable loader.
+ * Test helper: renders UI inside an AirportsProvider (a fresh Zustand store per
+ * render) with an injectable loader and in-memory cache.
  */
 import { render, type RenderOptions } from "@testing-library/react";
 import { AirportsProvider } from "@/context/AirportsProvider";
@@ -9,20 +10,20 @@ import { airports as defaultAirports } from "./fixtures";
 
 export interface ProviderRenderOptions extends Omit<RenderOptions, "wrapper"> {
   loader?: (signal: AbortSignal) => Promise<Airport[]>;
-  store?: AirportsStore;
+  cache?: AirportsStore;
 }
 
 export function renderWithAirports(
   ui: React.ReactElement,
   {
     loader = async () => defaultAirports,
-    store = memoryStore(),
+    cache = memoryStore(),
     ...options
   }: ProviderRenderOptions = {},
 ) {
   return render(ui, {
     wrapper: ({ children }) => (
-      <AirportsProvider loader={loader} store={store}>
+      <AirportsProvider loader={loader} cache={cache}>
         {children}
       </AirportsProvider>
     ),

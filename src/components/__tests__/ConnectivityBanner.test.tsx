@@ -28,7 +28,7 @@ describe("ConnectivityBanner", () => {
   it("explains that cached data is shown when the refresh fails", async () => {
     const store = await seededStore(5);
     renderWithAirports(<ConnectivityBanner />, {
-      store,
+      cache: store,
       loader: () => Promise.reject(new AirportsError("server")),
     });
     expect(await screen.findByRole("status")).toHaveTextContent(
@@ -43,7 +43,7 @@ describe("ConnectivityBanner", () => {
       .fn<Promise<Airport[]>, [AbortSignal]>()
       .mockRejectedValueOnce(new AirportsError("server"))
       .mockResolvedValueOnce(airports);
-    renderWithAirports(<ConnectivityBanner />, { store, loader });
+    renderWithAirports(<ConnectivityBanner />, { cache: store, loader });
 
     await user.click(await screen.findByRole("button", { name: /retry/i }));
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());

@@ -3,7 +3,7 @@
  *
  * The last successful response is saved with a timestamp in the Cache Storage
  * API (it comfortably holds the ~2.6 MB payload, unlike localStorage's ~5 MB
- * UTF-16 quota). AirportsProvider shows cached airports instantly on start-up
+ * UTF-16 quota). The airports store (src/stores/airportsStore.ts) shows cached airports instantly on start-up
  * and falls back to them when the network or API is unavailable.
  */
 import type { Airport } from "./types";
