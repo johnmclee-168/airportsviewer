@@ -14,11 +14,17 @@ const config: Config = {
   testPathIgnorePatterns: ["<rootDir>/node_modules/", "<rootDir>/.next/"],
   collectCoverageFrom: [
     "src/**/*.{ts,tsx}",
+    // The Express mock API's routes; scripts/mock-api-server.mjs only boots it.
+    "scripts/mock-api/**/*.mjs",
     "!src/**/*.d.ts",
     "!src/app/layout.tsx",
     "!src/test/**",
     "!src/**/types.ts",
   ],
+  // `npm run test:coverage` fails if any category drops below 95%.
+  coverageThreshold: {
+    global: { statements: 95, branches: 95, functions: 95, lines: 95 },
+  },
 };
 
 export default createJestConfig(config);

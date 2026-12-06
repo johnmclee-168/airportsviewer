@@ -1,170 +1,181 @@
 "use client";
 /**
  * AirportsProvider
- * Client-side store for the airport list, mounted once in the root layout so the
- * data survives navigation between the list and detail pages.
+ * Client-side store for the paginated airport list, mounted once in the root
+ * layout so everything loaded survives navigation between the list and the
+ * detail pages.
  *
- * Loading strategy (stale-while-revalidate with offline fallback):
- * 1. On start-up, airports saved in the persistent cache are shown immediately.
- * 2. /api/airports is always requested; fresh data replaces the cached copy and
- *    is saved for next time.
- * 3. If the request fails but cached data exists, the cached data stays on
- *    screen and `refreshError` explains why it may be out of date. Only when
- *    there is nothing cached does the app enter the full "error" state.
- * 4. A failed load or refresh is retried automatically when the browser comes
- *    back online.
+ * Data flow (v2 API, see doc/frontend-pagination.md):
+ * 1. On start-up the full list's first page (50 airports, ~6 KB) is requested
+ *    from GET /api/v2/airports; later pages load as the list is scrolled.
+ * 2. Typing in the search box (debounced) or picking a filter switches to a
+ *    feed for GET /api/v2/airports/search. While its first page loads, the
+ *    previous results stay on screen (`isUpdating`); then they are swapped.
+ * 3. Feeds are kept per query (FeedRegistry), so clearing a search or coming
+ *    back from a detail page shows the list instantly, scrolled where it was.
+ * 4. Airport details come one at a time from GET /api/v2/airports/[code]
+ *    (AirportDetails), prefetched when a row is hovered, focused or pressed.
+ *    Every airport seen in a list page is remembered (findSummary) so the detail
+ *    page can show its name straight away.
+ * 5. List pages and details are saved for offline use; when the browser comes
+ *    back online, failed or stale data is refreshed automatically.
  *
- * It also remembers the selected airport (highlighted in the list) and the
- * current search text.
+ * It also remembers the selected airport (highlighted in the list), the search
+ * text and the filters.
  */
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { createDefaultStore, type AirportsStore } from "@/lib/airports/cache";
-import { AirportsError, fetchAirports, toAirportsError } from "@/lib/airports/client";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { useFeedSnapshot } from "@/hooks/useAirportFeed";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import type { Airport } from "@/lib/airports/types";
+import {
+  BROWSE_QUERY,
+  feedKey,
+  fetchDetail,
+  fetchPage,
+  type FeedQuery,
+  type Fetched,
+} from "@/lib/airports/v2/client";
+import { AirportDetails } from "@/lib/airports/v2/details";
+import { AirportFeed, FeedRegistry } from "@/lib/airports/v2/feed";
+import { createDefaultCache, type ResponseCache } from "@/lib/airports/v2/responseCache";
+import type { AirportPageBody, AirportSummary, AirportType } from "@/lib/airports/v2/types";
 
-export type AirportsStatus = "loading" | "success" | "error";
-export type AirportsDataSource = "network" | "cache";
+/** How long the search box must be idle before a search request is sent. */
+export const SEARCH_DEBOUNCE_MS = 250;
+
+export interface AirportFilters {
+  type: AirportType | null;
+  region: string | null;
+}
+
+export const NO_FILTERS: AirportFilters = { type: null, region: null };
 
 export interface AirportsContextValue {
-  status: AirportsStatus;
-  airports: Airport[];
-  /** Set when there is no data to show at all. */
-  error: AirportsError | null;
-  /** Where the airports on screen came from. */
-  dataSource: AirportsDataSource | null;
-  /** When the airports on screen were fetched from the network (epoch ms). */
-  savedAt: number | null;
-  /** Set when a refresh failed and cached airports are shown instead. */
-  refreshError: AirportsError | null;
-  /** True while a network request is in flight. */
-  isFetching: boolean;
-  reload: () => void;
-  selectedCode: string | null;
-  selectAirport: (code: string | null) => void;
-  /** Search text, kept here so it survives a round trip to the detail page. */
+  /** Search box text, as typed. */
   query: string;
   setQuery: (query: string) => void;
+  filters: AirportFilters;
+  setFilters: (filters: AirportFilters) => void;
+  /** The whole list (no search, no filters). Always loaded; its total is "N airports". */
+  browseFeed: AirportFeed;
+  /** The feed the list shows: the current query's, or the previous one while it loads. */
+  feed: AirportFeed;
+  /** True while a new search's first page is loading and the previous results are shown. */
+  isUpdating: boolean;
+  details: AirportDetails;
+  /** The list summary of an airport seen in any loaded page, for an instant detail header. */
+  findSummary: (code: string) => AirportSummary | undefined;
+  selectedCode: string | null;
+  selectAirport: (code: string | null) => void;
 }
 
 const AirportsContext = createContext<AirportsContextValue | null>(null);
 
+export type PageLoaderFn = (
+  query: FeedQuery,
+  page: number,
+  signal: AbortSignal,
+) => Promise<Fetched<AirportPageBody>>;
+export type DetailLoaderFn = (code: string) => Promise<Fetched<Airport | null>>;
+
 export interface AirportsProviderProps {
   children: React.ReactNode;
-  /** Injectable for tests. */
-  loader?: (signal: AbortSignal) => Promise<Airport[]>;
-  /** Persistent cache; defaults to Cache Storage in the browser. */
-  store?: AirportsStore;
+  /** Injectable for tests; defaults to the /api/v2 client. */
+  loadPage?: PageLoaderFn;
+  loadDetail?: DetailLoaderFn;
+  /** Offline response cache; defaults to Cache Storage in the browser. */
+  cache?: ResponseCache;
+  searchDelayMs?: number;
 }
 
-interface DataState {
-  airports: Airport[];
-  dataSource: AirportsDataSource | null;
-  savedAt: number | null;
-  error: AirportsError | null;
-  refreshError: AirportsError | null;
-  isFetching: boolean;
-}
+const BROWSE_KEY = feedKey(BROWSE_QUERY);
 
-const initialData: DataState = {
-  airports: [],
-  dataSource: null,
-  savedAt: null,
-  error: null,
-  refreshError: null,
-  isFetching: true,
-};
+/** Creates the long-lived stores once per provider. */
+function createStores({ loadPage, loadDetail, cache }: Omit<AirportsProviderProps, "children">) {
+  const responseCache = cache ?? createDefaultCache();
+  const pageLoader: PageLoaderFn =
+    loadPage ?? ((query, page, signal) => fetchPage(query, page, { signal, cache: responseCache }));
+  const detailLoader: DetailLoaderFn =
+    loadDetail ?? ((code) => fetchDetail(code, { cache: responseCache }));
+
+  const summaries = new Map<string, AirportSummary>();
+  const onItems = (items: readonly AirportSummary[]) => {
+    for (const airport of items) summaries.set(airport.code, airport);
+  };
+  const feeds = new FeedRegistry<FeedQuery>(
+    feedKey,
+    (query) => new AirportFeed((page, signal) => pageLoader(query, page, signal), { onItems }),
+    { pinned: (key) => key === BROWSE_KEY },
+  );
+  return { feeds, summaries, details: new AirportDetails(detailLoader) };
+}
 
 export function AirportsProvider({
   children,
-  loader = fetchAirports,
-  store,
+  searchDelayMs = SEARCH_DEBOUNCE_MS,
+  ...loaders
 }: AirportsProviderProps) {
-  const [data, setData] = useState<DataState>(initialData);
-  const [selectedCode, setSelectedCode] = useState<string | null>(null);
+  const [stores] = useState(() => createStores(loaders));
+  const [selectedCode, selectAirport] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  const loaderRef = useRef(loader);
-  const [cacheStore] = useState<AirportsStore>(() => store ?? createDefaultStore());
+  const [filters, setFilters] = useState<AirportFilters>(NO_FILTERS);
 
+  // Searches wait for a pause in typing; clearing the box shows the full list at once.
+  const text = query.trim();
+  const searchText = useDebouncedValue(text, text ? searchDelayMs : 0);
+  const feedQuery = useMemo<FeedQuery>(
+    () => ({ q: searchText, type: filters.type, region: filters.region }),
+    [searchText, filters],
+  );
+
+  // get() is render-safe (no requests); use() below starts the feeds.
+  const browseFeed = stores.feeds.get(BROWSE_QUERY);
+  const activeFeed = stores.feeds.get(feedQuery);
   useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-
-    // Show cached airports straight away if nothing is on screen yet.
-    const cached = cacheStore.read().then((entry) => {
-      if (!entry || signal.aborted) return;
-      setData((current) =>
-        current.dataSource === null
-          ? { ...current, airports: entry.airports, dataSource: "cache", savedAt: entry.savedAt }
-          : current,
-      );
-    });
-
-    loaderRef
-      .current(signal)
-      .then((airports) => {
-        const savedAt = Date.now();
-        setData({
-          airports,
-          dataSource: "network",
-          savedAt,
-          error: null,
-          refreshError: null,
-          isFetching: false,
-        });
-        void cacheStore.write(airports, savedAt);
-      })
-      .catch(async (err: unknown) => {
-        if (signal.aborted) return;
-        const error = toAirportsError(err);
-        await cached; // Make sure a cache hit has been applied before deciding.
-        if (signal.aborted) return;
-        setData((current) =>
-          current.airports.length > 0
-            ? { ...current, error: null, refreshError: error, isFetching: false }
-            : { ...current, error, refreshError: null, isFetching: false },
-        );
-      });
-
-    return () => controller.abort();
-  }, [attempt, cacheStore]);
-
-  const reload = useCallback(() => {
-    setData((current) => ({ ...current, error: null, isFetching: true }));
-    setAttempt((n) => n + 1);
-  }, []);
-
-  const hasFailure = Boolean(data.error || data.refreshError);
-
-  // Recover automatically when connectivity returns after a failed load or refresh.
+    stores.feeds.use(BROWSE_QUERY);
+  }, [stores]);
   useEffect(() => {
-    if (!hasFailure) return;
-    window.addEventListener("online", reload);
-    return () => window.removeEventListener("online", reload);
-  }, [hasFailure, reload]);
+    stores.feeds.use(feedQuery);
+  }, [stores, feedQuery]);
 
-  const status: AirportsStatus =
-    data.airports.length > 0 || data.dataSource ? "success" : data.error ? "error" : "loading";
+  // Keep showing the previous results until the new query's first page is in.
+  const active = useFeedSnapshot(activeFeed);
+  const [shownFeed, setShownFeed] = useState(activeFeed);
+  if (shownFeed !== activeFeed && active.status !== "loading") setShownFeed(activeFeed);
+  const isUpdating = shownFeed !== activeFeed;
+  const feed = isUpdating ? shownFeed : activeFeed;
+
+  // Back online: retry what failed and refresh data that came from the offline cache.
+  useEffect(() => {
+    const recover = () => {
+      stores.details.forgetFailures();
+      const { status, error, stale } = feed.getSnapshot();
+      if (status === "error" || error || stale) void feed.reload();
+    };
+    window.addEventListener("online", recover);
+    return () => window.removeEventListener("online", recover);
+  }, [feed, stores]);
+
+  const findSummary = useCallback(
+    (code: string) => stores.summaries.get(code.trim().toUpperCase()),
+    [stores],
+  );
 
   const value = useMemo<AirportsContextValue>(
     () => ({
-      status,
-      ...data,
-      reload,
-      selectedCode,
-      selectAirport: setSelectedCode,
       query,
       setQuery,
+      filters,
+      setFilters,
+      browseFeed,
+      feed,
+      isUpdating,
+      details: stores.details,
+      findSummary,
+      selectedCode,
+      selectAirport,
     }),
-    [status, data, reload, selectedCode, query],
+    [query, filters, browseFeed, feed, isUpdating, stores, findSummary, selectedCode],
   );
 
   return <AirportsContext.Provider value={value}>{children}</AirportsContext.Provider>;

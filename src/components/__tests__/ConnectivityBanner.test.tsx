@@ -1,57 +1,64 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ConnectivityBanner } from "../ConnectivityBanner";
-import { memoryStore } from "@/lib/airports/cache";
 import { AirportsError } from "@/lib/airports/client";
-import type { Airport } from "@/lib/airports/types";
-import { airports } from "@/test/fixtures";
-import { renderWithAirports } from "@/test/render";
+import { BROWSE_QUERY, type Fetched } from "@/lib/airports/v2/client";
+import type { AirportPageBody } from "@/lib/airports/v2/types";
+import { fakeApi } from "@/test/fakeApi";
+import { deferred, renderWithAirports } from "@/test/render";
 
 function setOnline(online: boolean) {
   Object.defineProperty(window.navigator, "onLine", { configurable: true, get: () => online });
 }
 
-async function seededStore(minutesAgo: number) {
-  const store = memoryStore();
-  await store.write(airports, Date.now() - minutesAgo * 60_000);
-  return store;
+/** An API whose first list page comes from the offline cache, saved `minutesAgo`. */
+async function cachedFirstPage(minutesAgo: number) {
+  const api = fakeApi();
+  const page = await fakeApi().loadPage(BROWSE_QUERY, 1);
+  api.loadPage.mockResolvedValueOnce({
+    ...page,
+    fromCache: true,
+    savedAt: Date.now() - minutesAgo * 60_000,
+    error: new AirportsError("server"),
+  });
+  return api;
 }
 
 afterEach(() => setOnline(true));
 
 describe("ConnectivityBanner", () => {
   it("renders nothing when online with fresh data", async () => {
-    const { container } = renderWithAirports(<ConnectivityBanner />);
-    await waitFor(() => expect(container).toBeEmptyDOMElement());
+    const { container, api } = renderWithAirports(<ConnectivityBanner />);
+    await waitFor(() => expect(api.loadPage).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it("explains that cached data is shown when the refresh fails", async () => {
-    const store = await seededStore(5);
-    renderWithAirports(<ConnectivityBanner />, {
-      store,
-      loader: () => Promise.reject(new AirportsError("server")),
-    });
+  it("explains that saved airports are shown when the network failed", async () => {
+    renderWithAirports(<ConnectivityBanner />, { api: await cachedFirstPage(5) });
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Couldn't refresh airports. Showing airports saved 5 minutes ago.",
     );
   });
 
-  it("lets the user retry a failed refresh", async () => {
+  it("lets the user retry, showing progress until fresh data arrives", async () => {
     const user = userEvent.setup();
-    const store = await seededStore(5);
-    const loader = jest
-      .fn<Promise<Airport[]>, [AbortSignal]>()
-      .mockRejectedValueOnce(new AirportsError("server"))
-      .mockResolvedValueOnce(airports);
-    renderWithAirports(<ConnectivityBanner />, { store, loader });
+    const api = await cachedFirstPage(5);
+    renderWithAirports(<ConnectivityBanner />, { api });
+    const retry = await screen.findByRole("button", { name: "Retry" });
 
-    await user.click(await screen.findByRole("button", { name: /retry/i }));
+    const refresh = deferred<Fetched<AirportPageBody>>();
+    const real = fakeApi().loadPage;
+    api.loadPage.mockImplementationOnce(() => refresh.promise);
+    await user.click(retry);
+    expect(screen.getByRole("button", { name: "Retrying…" })).toBeDisabled();
+
+    await act(async () => refresh.resolve(await real(BROWSE_QUERY, 1)));
     await waitFor(() => expect(screen.queryByRole("status")).not.toBeInTheDocument());
-    expect(loader).toHaveBeenCalledTimes(2);
   });
 
-  it("shows an offline notice when the browser goes offline", async () => {
-    renderWithAirports(<ConnectivityBanner />);
+  it("shows an offline notice with the age of the list on screen", async () => {
+    const { api } = renderWithAirports(<ConnectivityBanner />);
+    await waitFor(() => expect(api.loadPage).toHaveBeenCalled());
     act(() => {
       setOnline(false);
       window.dispatchEvent(new Event("offline"));
@@ -60,5 +67,13 @@ describe("ConnectivityBanner", () => {
     expect(banner).toHaveTextContent(/you're offline/i);
     expect(banner).toHaveTextContent(/showing airports saved just now/i);
     expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+  });
+
+  it("says only that the device is offline before anything has loaded", async () => {
+    setOnline(false);
+    const api = fakeApi();
+    api.loadPage.mockImplementation(() => new Promise(() => undefined));
+    renderWithAirports(<ConnectivityBanner />, { api });
+    expect(await screen.findByRole("status")).toHaveTextContent(/^You're offline\.$/);
   });
 });

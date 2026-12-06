@@ -4,8 +4,11 @@
 import {
   getAirports,
   QANTAS_AIRPORTS_URL,
+  describeSource,
   resetAirportsMemo,
   resolveSource,
+  resolveUpstreamUrl,
+  simulateUpstream,
   UpstreamError,
   type SourceEnv,
 } from "../source";
@@ -32,6 +35,33 @@ describe("resolveSource", () => {
   });
 });
 
+describe("resolveUpstreamUrl", () => {
+  it("defaults to the Qantas API", () => {
+    expect(resolveUpstreamUrl({})).toBe(QANTAS_AIRPORTS_URL);
+    expect(resolveUpstreamUrl({ AIRPORTS_UPSTREAM_URL: "  " })).toBe(QANTAS_AIRPORTS_URL);
+  });
+
+  it("uses AIRPORTS_UPSTREAM_URL when set", () => {
+    expect(resolveUpstreamUrl({ AIRPORTS_UPSTREAM_URL: "http://localhost:4000/x" })).toBe(
+      "http://localhost:4000/x",
+    );
+  });
+});
+
+describe("describeSource", () => {
+  it("names the live Qantas API by default", () => {
+    expect(describeSource({})).toBe(`live ${QANTAS_AIRPORTS_URL}`);
+  });
+
+  it("names the mock, a custom upstream and a simulated failure", () => {
+    expect(describeSource({ AIRPORTS_SOURCE: "mock" })).toBe("mock mocks/airports.json");
+    expect(describeSource({ AIRPORTS_UPSTREAM_URL: "http://localhost:4000/x" })).toBe(
+      "upstream http://localhost:4000/x",
+    );
+    expect(describeSource({ AIRPORTS_SIMULATE_FAILURE: "1" })).toBe("simulated-failure");
+  });
+});
+
 describe("getAirports (mock)", () => {
   it("reads and normalises the local snapshot", async () => {
     const fetchSpy = mockFetch(() => Promise.reject(new Error("should not be called")));
@@ -39,6 +69,32 @@ describe("getAirports (mock)", () => {
     expect(airports.length).toBeGreaterThan(1000);
     expect(airports.find((a) => a.code === "SYD")?.country.name).toBe("Australia");
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("parses the snapshot once and reuses the same list", async () => {
+    const first = await getAirports({ AIRPORTS_SOURCE: "mock" });
+    expect(await getAirports({ AIRPORTS_SOURCE: "mock" })).toBe(first);
+    resetAirportsMemo();
+    expect(await getAirports({ AIRPORTS_SOURCE: "mock" })).not.toBe(first);
+  });
+});
+
+describe("simulateUpstream", () => {
+  it("does nothing by default", async () => {
+    await expect(simulateUpstream({})).resolves.toBeUndefined();
+  });
+
+  it("waits for AIRPORTS_MOCK_DELAY_MS before answering", async () => {
+    const started = Date.now();
+    await simulateUpstream({ AIRPORTS_MOCK_DELAY_MS: "30" });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(25);
+  });
+
+  it("throws a 503 when AIRPORTS_SIMULATE_FAILURE=1", async () => {
+    await expect(simulateUpstream({ AIRPORTS_SIMULATE_FAILURE: "1" })).rejects.toMatchObject({
+      name: "UpstreamError",
+      status: 503,
+    });
   });
 });
 
@@ -55,6 +111,16 @@ describe("getAirports (live)", () => {
     await getAirports(liveEnv);
     await getAirports(liveEnv);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetches a custom upstream every time instead of memoising it", async () => {
+    const url = "http://localhost:4000/flight/refData/airport";
+    const fetchSpy = mockFetch(async () => Response.json(rawAirports));
+    const env: SourceEnv = { ...liveEnv, AIRPORTS_UPSTREAM_URL: url };
+    await getAirports(env);
+    await getAirports(env);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledWith(url, expect.any(Object));
   });
 
   it("throws an UpstreamError on a non-OK status", async () => {

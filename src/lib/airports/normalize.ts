@@ -9,6 +9,7 @@
  * - City name / state are occasionally missing.
  */
 import type { Airport, RawAirport } from "./types";
+import { byNameThenCode } from "./v2/query";
 
 const UNKNOWN_ELEVATION = -99999;
 const RAD_TO_DEG = 180 / Math.PI;
@@ -57,10 +58,10 @@ export function normalizeAirport(raw: RawAirport): Airport {
   };
 }
 
-/** Normalises and sorts airports alphabetically by name (then code). */
+/** Normalises and sorts airports into listing order: by name, then code (see byNameThenCode). */
 export function normalizeAirports(raw: RawAirport[]): Airport[] {
   return raw
     .filter((item) => item && typeof item.airportCode === "string")
     .map(normalizeAirport)
-    .sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code));
+    .sort(byNameThenCode);
 }

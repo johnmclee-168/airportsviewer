@@ -65,6 +65,19 @@ describe("AirportDetail", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows the regional badge and copes with an unknown timezone", () => {
+    render(
+      <AirportDetail
+        airport={{ ...arrabury, regional: true, timezone: "Not/AZone" }}
+        onBack={jest.fn()}
+      />,
+    );
+    expect(within(screen.getByRole("list", { name: "Airport type" })).getByText("Regional"));
+    const timezone = within(screen.getByRole("region", { name: "Timezone" }));
+    expect(timezone.getByLabelText("Local time")).toHaveTextContent("—");
+    expect(timezone.getByText("Not/AZone")).toBeInTheDocument();
+  });
+
   it("calls onBack from both back controls", async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     const onBack = jest.fn();

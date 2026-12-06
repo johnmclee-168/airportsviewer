@@ -14,4 +14,12 @@ describe("formatRelativeTime", () => {
   ])("%s → %s", (timestamp, expected) => {
     expect(formatRelativeTime(timestamp, now)).toBe(expected);
   });
+
+  it("formats in the given locale", () => {
+    expect(formatRelativeTime(now - 2 * 60_000, now, "fr")).toBe("il y a 2 minutes");
+  });
+
+  it("defaults to the current time", () => {
+    expect(formatRelativeTime(Date.now() - 10 * 60_000)).toBe("10 minutes ago");
+  });
 });

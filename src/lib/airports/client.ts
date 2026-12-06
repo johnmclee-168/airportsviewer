@@ -1,13 +1,17 @@
 /**
- * Browser-side fetcher for the app's own /api/airports endpoint.
+ * Browser-side JSON fetching for the app's own /api routes (used by the v2
+ * client in ./v2/client.ts).
  *
  * Every failure is converted into an `AirportsError` with a `kind`, so the UI
  * can show a specific, human-friendly message (offline vs. timeout vs. server
  * error) instead of a raw exception.
+ *
+ * Each request is logged to the browser console with its status, duration, a
+ * summary and the server's data source (the X-Airports-Source header), e.g.
+ *   [airports] GET /api/v2/airports?page=1&pageSize=50 -> 200 in 38ms,
+ *              page 1/144, 50 of 7189 airports (source: v2 emulated over live ...)
+ * The browser itself never calls the Qantas API; the server routes do.
  */
-import type { Airport } from "./types";
-
-export const AIRPORTS_ENDPOINT = "/api/airports";
 export const REQUEST_TIMEOUT_MS = 20_000;
 
 export type AirportsErrorKind = "offline" | "timeout" | "network" | "server" | "invalid";
@@ -50,23 +54,53 @@ export class AirportsError extends Error {
   }
 }
 
+/** Header the /api/airports route sets to name its data source (see describeSource). */
+export const SOURCE_HEADER = "X-Airports-Source";
+
+/** Console logging for each request; silent under Jest to keep test output clean. */
+function log(level: "info" | "warn", message: string): void {
+  if (process.env.NODE_ENV === "test") return;
+  console[level](`[airports] ${message}`);
+}
+
 function isOffline(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
-export async function fetchAirports(signal?: AbortSignal): Promise<Airport[]> {
+export interface RequestJsonOptions<T> {
+  /** Caller cancellation; a caller abort is rethrown untouched (not an AirportsError). */
+  signal?: AbortSignal;
+  /** Checks the body's shape; a failed check becomes an "invalid" AirportsError. */
+  validate: (body: unknown) => body is T;
+  /** Short description of a good body for the console log, e.g. "50 airports". */
+  describe?: (body: T) => string;
+}
+
+/**
+ * GETs JSON from one of the app's own API routes. Every failure becomes an
+ * AirportsError: offline (checked before calling the network), timeout after
+ * REQUEST_TIMEOUT_MS, network, server (non-2xx, with the API's `error` message
+ * and the HTTP status) or invalid (unexpected body).
+ */
+export async function requestJson<T>(url: string, options: RequestJsonOptions<T>): Promise<T> {
+  const { signal, validate, describe } = options;
   if (isOffline()) throw new AirportsError("offline");
 
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
 
+  const started = performance.now();
+  const elapsed = () => `${Math.round(performance.now() - started)}ms`;
+  log("info", `GET ${url} started`);
+
   let response: Response;
   try {
-    response = await fetch(AIRPORTS_ENDPOINT, {
+    response = await fetch(url, {
       signal: combined,
       headers: { Accept: "application/json" },
     });
   } catch (error) {
+    log("warn", `GET ${url} failed after ${elapsed()}: ${String(error)}`);
     // A caller-initiated abort is not an error the UI should report.
     if (signal?.aborted) throw error;
     if (timeout.aborted) throw new AirportsError("timeout");
@@ -74,7 +108,11 @@ export async function fetchAirports(signal?: AbortSignal): Promise<Airport[]> {
     throw new AirportsError("network", error instanceof Error ? error.message : String(error));
   }
 
+  // Optional chaining: logging must never break loading, even with a minimal Response.
+  const source = `(source: ${response.headers?.get(SOURCE_HEADER) ?? "unknown"})`;
+
   if (!response.ok) {
+    log("warn", `GET ${url} -> ${response.status} in ${elapsed()} ${source}`);
     const body = (await response.json().catch(() => null)) as { error?: string } | null;
     throw new AirportsError(
       "server",
@@ -83,11 +121,14 @@ export async function fetchAirports(signal?: AbortSignal): Promise<Airport[]> {
     );
   }
 
-  const body = (await response.json().catch(() => null)) as { airports?: unknown } | null;
-  if (!body || !Array.isArray(body.airports)) {
-    throw new AirportsError("invalid", "Response did not contain an airports array");
+  const body: unknown = await response.json().catch(() => null);
+  if (!validate(body)) {
+    log("warn", `GET ${url} -> invalid payload in ${elapsed()} ${source}`);
+    throw new AirportsError("invalid", "Response did not have the expected shape");
   }
-  return body.airports as Airport[];
+  const summary = describe ? `, ${describe(body)}` : "";
+  log("info", `GET ${url} -> ${response.status} in ${elapsed()}${summary} ${source}`);
+  return body;
 }
 
 /** Normalises any thrown value into an AirportsError for display. */
