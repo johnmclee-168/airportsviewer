@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { useParams, useRouter } from "next/navigation";
 import { AirportDetailScreen } from "../AirportDetailScreen";
 import { useAirports } from "@/context/AirportsProvider";
-import { airports } from "@/test/fixtures";
+import { memoryStore } from "@/lib/airports/cache";
+import { airports, sydney } from "@/test/fixtures";
 import { deferred, renderWithAirports } from "@/test/render";
 import { AirportsError } from "@/lib/airports/client";
 import type { Airport } from "@/lib/airports/types";
@@ -52,6 +53,54 @@ describe("AirportDetailScreen", () => {
     expect(await screen.findByRole("heading", { name: /airport not found/i })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /back to airports/i }));
     expect(router.push).toHaveBeenCalledWith("/");
+  });
+
+  describe("deep link to an airport missing from the cached list", () => {
+    async function cacheWithOnlySydney() {
+      const store = memoryStore();
+      await store.write([sydney], 1000);
+      return store;
+    }
+
+    it("keeps loading while the refresh runs, then shows the airport", async () => {
+      visit("LHR");
+      const request = deferred<Airport[]>();
+      renderWithAirports(<AirportDetailScreen />, {
+        store: await cacheWithOnlySydney(),
+        loader: () => request.promise,
+      });
+      expect(await screen.findByText("Loading airport…")).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: /airport not found/i })).not.toBeInTheDocument();
+
+      await act(async () => request.resolve(airports));
+      expect(await screen.findByRole("heading", { name: /heathrow/i })).toBeInTheDocument();
+    });
+
+    it("shows not-found once the refresh confirms the code doesn't exist", async () => {
+      visit("XYZ");
+      const request = deferred<Airport[]>();
+      renderWithAirports(<AirportDetailScreen />, {
+        store: await cacheWithOnlySydney(),
+        loader: () => request.promise,
+      });
+      expect(await screen.findByText("Loading airport…")).toBeInTheDocument();
+
+      await act(async () => request.resolve(airports));
+      expect(
+        await screen.findByRole("heading", { name: /airport not found/i }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows not-found when the refresh fails and the cache lacks the code", async () => {
+      visit("LHR");
+      renderWithAirports(<AirportDetailScreen />, {
+        store: await cacheWithOnlySydney(),
+        loader: () => Promise.reject(new AirportsError("offline")),
+      });
+      expect(
+        await screen.findByRole("heading", { name: /airport not found/i }),
+      ).toBeInTheDocument();
+    });
   });
 
   it("goes back in history when the user came from the list", async () => {
