@@ -84,3 +84,81 @@ describe("getAirports (live)", () => {
     await expect(getAirports(liveEnv)).rejects.toThrow(/unexpected payload/);
   });
 });
+
+describe("getAirports (live): concurrency and expiry", () => {
+  const HOUR = 60 * 60 * 1000;
+
+  /** A fetch that only settles when the test says so. */
+  function controllableFetch() {
+    const pending: Array<{ resolve: (r: Response) => void; reject: (e: unknown) => void }> = [];
+    const spy = mockFetch(
+      () => new Promise<Response>((resolve, reject) => pending.push({ resolve, reject })),
+    );
+    return { spy, pending };
+  }
+
+  it("shares one upstream fetch between concurrent cold requests", async () => {
+    const { spy, pending } = controllableFetch();
+    const requests = Array.from({ length: 10 }, () => getAirports(liveEnv));
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    pending[0].resolve(Response.json(rawAirports));
+    const results = await Promise.all(requests);
+    expect(new Set(results).size).toBe(1); // Everyone got the same array.
+    expect(results[0].map((a) => a.code)).toEqual(["AAB", "LHR", "SYD"]);
+  });
+
+  it("shares a failure between concurrent requests, then retries on the next one", async () => {
+    const { spy, pending } = controllableFetch();
+    const requests = Array.from({ length: 5 }, () => getAirports(liveEnv));
+    pending[0].reject(new TypeError("fetch failed"));
+    const outcomes = await Promise.allSettled(requests);
+    expect(outcomes.every((o) => o.status === "rejected")).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const retry = getAirports(liveEnv);
+    expect(spy).toHaveBeenCalledTimes(2); // The failure was not cached.
+    pending[1].resolve(Response.json(rawAirports));
+    await expect(retry).resolves.toHaveLength(3);
+  });
+
+  it("refreshes an expired list with one fetch for concurrent requests", async () => {
+    const now = jest.spyOn(Date, "now").mockReturnValue(0);
+    const { spy, pending } = controllableFetch();
+    const first = getAirports(liveEnv);
+    pending[0].resolve(Response.json(rawAirports));
+    await first;
+
+    now.mockReturnValue(HOUR + 1);
+    const requests = Array.from({ length: 5 }, () => getAirports(liveEnv));
+    expect(spy).toHaveBeenCalledTimes(2);
+    pending[1].resolve(Response.json(rawAirports.slice(0, 1)));
+    for (const result of await Promise.all(requests)) expect(result).toHaveLength(1);
+  });
+
+  it("serves the expired list when its refresh fails", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const now = jest.spyOn(Date, "now").mockReturnValue(0);
+    const { pending } = controllableFetch();
+    const first = getAirports(liveEnv);
+    pending[0].resolve(Response.json(rawAirports));
+    const original = await first;
+
+    now.mockReturnValue(HOUR + 1);
+    const refresh = getAirports(liveEnv);
+    pending[1].resolve(new Response("down", { status: 503 }));
+    await expect(refresh).resolves.toBe(original);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringMatching(/serving the expired list/),
+      expect.any(UpstreamError),
+    );
+  });
+
+  it("resetAirportsMemo() also forgets an in-flight fetch", async () => {
+    const { spy } = controllableFetch();
+    void getAirports(liveEnv);
+    resetAirportsMemo();
+    void getAirports(liveEnv);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
