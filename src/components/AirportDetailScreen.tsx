@@ -3,8 +3,10 @@
  * AirportDetailScreen
  * Container for the /airports/[code] page. Resolves the airport from the URL
  * code using the shared AirportsProvider data, and handles the loading, error
- * and not-found cases. "Back" uses browser history when the user came from the
- * list (preserving scroll and search), otherwise it navigates to "/".
+ * and not-found cases. Not-found is shown only once no refresh is in flight, so
+ * a deep link missing from the cached list waits for the fresh list. "Back"
+ * uses browser history when the user came from the list (preserving scroll and
+ * search), otherwise it navigates to "/".
  */
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef } from "react";
@@ -17,7 +19,8 @@ export function AirportDetailScreen() {
   const params = useParams<{ code: string }>();
   const code = decodeURIComponent(params.code ?? "").toUpperCase();
   const router = useRouter();
-  const { status, airports, error, reload, selectedCode, selectAirport } = useAirports();
+  const { status, airports, error, reload, selectedCode, selectAirport, isFetching } =
+    useAirports();
   const cameFromList = useRef(selectedCode === code);
   const airport = useMemo(() => airports.find((a) => a.code === code), [airports, code]);
 
@@ -49,6 +52,13 @@ export function AirportDetailScreen() {
         </button>
       </ErrorState>
     );
+  }
+
+  // A deep link to an airport missing from the cached list may still be in the
+  // fresh list being fetched: keep loading until the refresh settles, and only
+  // then conclude the airport doesn't exist.
+  if (!airport && isFetching) {
+    return <LoadingScreen label="Loading airport…" skeletonRows={0} />;
   }
 
   if (!airport) {
