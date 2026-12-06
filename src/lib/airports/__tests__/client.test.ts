@@ -1,4 +1,10 @@
-import { AIRPORTS_ENDPOINT, AirportsError, fetchAirports, toAirportsError } from "../client";
+import {
+  AIRPORTS_ENDPOINT,
+  AirportsError,
+  REQUEST_TIMEOUT_MS,
+  fetchAirports,
+  toAirportsError,
+} from "../client";
 import { airports } from "@/test/fixtures";
 
 function respond(body: unknown, init: { status?: number; statusText?: string } = {}) {
@@ -87,6 +93,56 @@ describe("fetchAirports", () => {
     const abortError = new DOMException("aborted", "AbortError");
     global.fetch = jest.fn().mockRejectedValue(abortError);
     await expect(fetchAirports(controller.signal)).rejects.toBe(abortError);
+  });
+
+  describe("on browsers without AbortSignal.any / AbortSignal.timeout (e.g. iOS 15–17.3)", () => {
+    type Statics = { any?: unknown; timeout?: unknown };
+    const statics = AbortSignal as unknown as Statics;
+    const original = { any: statics.any, timeout: statics.timeout };
+    beforeEach(() => {
+      statics.any = undefined;
+      statics.timeout = undefined;
+    });
+    afterEach(() => {
+      statics.any = original.any;
+      statics.timeout = original.timeout;
+      jest.useRealTimers();
+    });
+
+    it("still loads the airports when the caller passes a signal", async () => {
+      respond({ airports });
+      await expect(fetchAirports(new AbortController().signal)).resolves.toEqual(airports);
+      const init = jest.mocked(global.fetch).mock.calls[0][1] as RequestInit;
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it("forwards a caller abort to the request", async () => {
+      const controller = new AbortController();
+      let requestSignal: AbortSignal | undefined;
+      global.fetch = jest.fn((_url, init?: RequestInit) => {
+        requestSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) =>
+          requestSignal?.addEventListener("abort", () => reject(requestSignal?.reason)),
+        );
+      });
+      const result = fetchAirports(controller.signal);
+      controller.abort("left the page");
+      await expect(result).rejects.toBe("left the page");
+      expect(requestSignal?.aborted).toBe(true);
+    });
+
+    it("reports a timeout from the fallback timer", async () => {
+      jest.useFakeTimers();
+      global.fetch = jest.fn(
+        (_url, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) =>
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+          ),
+      );
+      const result = fetchAirports(new AbortController().signal);
+      jest.advanceTimersByTime(REQUEST_TIMEOUT_MS);
+      await expect(result).rejects.toMatchObject({ kind: "timeout" });
+    });
   });
 });
 

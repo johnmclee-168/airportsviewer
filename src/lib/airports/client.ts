@@ -5,6 +5,7 @@
  * can show a specific, human-friendly message (offline vs. timeout vs. server
  * error) instead of a raw exception.
  */
+import { anySignal, timeoutSignal } from "@/lib/abort";
 import type { Airport } from "./types";
 
 export const AIRPORTS_ENDPOINT = "/api/airports";
@@ -57,37 +58,45 @@ function isOffline(): boolean {
 export async function fetchAirports(signal?: AbortSignal): Promise<Airport[]> {
   if (isOffline()) throw new AirportsError("offline");
 
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  // Feature-detected helpers: native AbortSignal.timeout/any where available,
+  // a plain AbortController fallback on older browsers (e.g. iOS < 17.4).
+  const timeout = timeoutSignal(REQUEST_TIMEOUT_MS);
+  const combined = signal ? anySignal([signal, timeout.signal]) : timeout;
 
-  let response: Response;
+  // The timeout also covers reading the body, so clean up only when done.
   try {
-    response = await fetch(AIRPORTS_ENDPOINT, {
-      signal: combined,
-      headers: { Accept: "application/json" },
-    });
-  } catch (error) {
-    // A caller-initiated abort is not an error the UI should report.
-    if (signal?.aborted) throw error;
-    if (timeout.aborted) throw new AirportsError("timeout");
-    if (isOffline()) throw new AirportsError("offline");
-    throw new AirportsError("network", error instanceof Error ? error.message : String(error));
-  }
+    let response: Response;
+    try {
+      response = await fetch(AIRPORTS_ENDPOINT, {
+        signal: combined.signal,
+        headers: { Accept: "application/json" },
+      });
+    } catch (error) {
+      // A caller-initiated abort is not an error the UI should report.
+      if (signal?.aborted) throw error;
+      if (timeout.signal.aborted) throw new AirportsError("timeout");
+      if (isOffline()) throw new AirportsError("offline");
+      throw new AirportsError("network", error instanceof Error ? error.message : String(error));
+    }
 
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new AirportsError(
-      "server",
-      body?.error ?? `HTTP ${response.status} ${response.statusText}`.trim(),
-      response.status,
-    );
-  }
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      throw new AirportsError(
+        "server",
+        body?.error ?? `HTTP ${response.status} ${response.statusText}`.trim(),
+        response.status,
+      );
+    }
 
-  const body = (await response.json().catch(() => null)) as { airports?: unknown } | null;
-  if (!body || !Array.isArray(body.airports)) {
-    throw new AirportsError("invalid", "Response did not contain an airports array");
+    const body = (await response.json().catch(() => null)) as { airports?: unknown } | null;
+    if (!body || !Array.isArray(body.airports)) {
+      throw new AirportsError("invalid", "Response did not contain an airports array");
+    }
+    return body.airports as Airport[];
+  } finally {
+    combined.dispose();
+    timeout.dispose();
   }
-  return body.airports as Airport[];
 }
 
 /** Normalises any thrown value into an AirportsError for display. */
