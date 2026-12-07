@@ -68,7 +68,8 @@ describe("AirportDetailScreen", () => {
     visit("SYD");
     renderWithAirports(<AirportDetailScreen />);
     await user.click(await screen.findByRole("button", { name: /back to airports/i }));
-    expect(router.push).toHaveBeenCalledWith("/");
+    // The list restores the airport's position, so Next must not scroll to the top.
+    expect(router.push).toHaveBeenCalledWith("/", { scroll: false });
     expect(router.back).not.toHaveBeenCalled();
   });
 
