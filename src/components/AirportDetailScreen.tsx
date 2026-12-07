@@ -30,7 +30,9 @@ export function AirportDetailScreen() {
 
   const goBack = useCallback(() => {
     if (cameFromList.current) router.back();
-    else router.push("/");
+    // No scroll reset: the list scrolls this airport into view itself. With
+    // Next's default reset, its scroll-to-top would run after the list's.
+    else router.push("/", { scroll: false });
   }, [router]);
 
   if (status === "loading") {

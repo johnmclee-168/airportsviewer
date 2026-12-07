@@ -5,15 +5,26 @@
  * with the IATA code and city as secondary detail. The row is a full-width
  * link to the airport detail page; the last tapped row is highlighted and
  * marked aria-current so it stands out when the user returns to the list.
+ * Rows have a fixed height (ROW_HEIGHT_REM) and are absolutely positioned by
+ * index, so the list can render only the rows near the viewport.
  */
 import Link from "next/link";
 import { memo } from "react";
 import type { Airport } from "@/lib/airports/types";
 
+/** Height of every row, in rem. The virtualised list relies on it being fixed. */
+export const ROW_HEIGHT_REM = 4;
+
 export interface AirportListItemProps {
   airport: Airport;
   selected: boolean;
   onSelect: (airport: Airport) => void;
+  /** Position in the full (filtered) list; sets the row's offset. */
+  index: number;
+  /** Total number of rows, for assistive technology (aria-setsize). */
+  setSize: number;
+  /** Play the entrance animation (only for rows shown when the list first appears). */
+  animateIn?: boolean;
   /** Entrance animation delay, used to cascade rows in. */
   enterDelayMs?: number;
 }
@@ -22,17 +33,33 @@ function AirportListItemComponent({
   airport,
   selected,
   onSelect,
+  index,
+  setSize,
+  animateIn = false,
   enterDelayMs = 0,
 }: AirportListItemProps) {
   return (
-    <li className="animate-fade-in-up" style={{ animationDelay: `${enterDelayMs}ms` }}>
+    <li
+      aria-posinset={index + 1}
+      aria-setsize={setSize}
+      className={[
+        "absolute inset-x-0",
+        index > 0 ? "border-t border-border" : "",
+        animateIn ? "animate-fade-in-up" : "",
+      ].join(" ")}
+      style={{
+        top: `${index * ROW_HEIGHT_REM}rem`,
+        height: `${ROW_HEIGHT_REM}rem`,
+        animationDelay: animateIn ? `${enterDelayMs}ms` : undefined,
+      }}
+    >
       <Link
         href={`/airports/${encodeURIComponent(airport.code)}`}
         onClick={() => onSelect(airport)}
         aria-current={selected ? "true" : undefined}
         data-code={airport.code}
         className={[
-          "group flex w-full items-center gap-3 border-l-4 px-4 py-3 text-left transition-colors duration-200",
+          "group flex h-full w-full items-center gap-3 border-l-4 px-4 text-left transition-colors duration-200",
           "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand",
           selected
             ? "border-brand bg-brand-soft"

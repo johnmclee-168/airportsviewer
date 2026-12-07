@@ -2,29 +2,31 @@
 /**
  * AirportList
  * The master screen. Reads airports from AirportsProvider and renders a
- * searchable list of AirportListItem rows. With ~7,000 airports it renders
- * results in pages (auto-extended by an IntersectionObserver sentinel, with a
- * "Show more" button fallback). Tapping a row opens its detail page and marks it
- * as selected; the selection is highlighted and scrolled back into view when
- * the user returns.
+ * searchable list of AirportListItem rows. With ~7,000 airports the list is
+ * virtualised (useWindowedRows): only the rows near the viewport are mounted,
+ * so the cost of showing it doesn't depend on its length. Tapping a row opens
+ * its detail page and marks it as selected; the selection is highlighted and
+ * scrolled back into view (centred, before first paint) when the user returns,
+ * including after a deep link to an airport far down the list.
  */
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useWindowedRows } from "@/hooks/useWindowedRows";
 import { useAirports } from "@/context/AirportsProvider";
 import { filterAirports } from "@/lib/airports/filter";
 import type { Airport } from "@/lib/airports/types";
-import { AirportListItem } from "./AirportListItem";
+import { AirportListItem, ROW_HEIGHT_REM } from "./AirportListItem";
 import { ErrorState } from "./ErrorState";
 import { LoadingScreen } from "./LoadingScreen";
 import { SearchBox } from "./SearchBox";
 
-export const PAGE_SIZE = 50;
 const STAGGERED_ROWS = 12;
 const STAGGER_STEP_MS = 25;
+/** How long rows mounted after the list appears still get the entrance animation. */
+export const ENTRANCE_MS = 700;
 
-/** Rows cascade in as each page appears; rows beyond the first dozen appear at once. */
-function staggerDelay(index: number): number {
-  const positionInPage = index % PAGE_SIZE;
-  return positionInPage < STAGGERED_ROWS ? positionInPage * STAGGER_STEP_MS : 0;
+/** The first dozen visible rows cascade in; the rest appear at once. */
+function staggerDelay(positionOnScreen: number): number {
+  return positionOnScreen < STAGGERED_ROWS ? positionOnScreen * STAGGER_STEP_MS : 0;
 }
 
 export function AirportList() {
@@ -81,62 +83,51 @@ interface AirportResultsProps {
   onSelect: (airport: Airport) => void;
 }
 
-/** Paged rendering of the filtered results. Remounted (via key) when the query changes. */
+/**
+ * Virtualised rendering of the filtered results: only rows near the viewport
+ * are mounted. Remounted (via key) when the query changes.
+ */
 function AirportResults({ results, selectedCode, onSelect }: AirportResultsProps) {
-  const [limit, setLimit] = useState(() => {
-    // Make sure a previously selected airport is rendered so it can be scrolled to.
-    const selectedIndex = selectedCode ? results.findIndex((a) => a.code === selectedCode) : -1;
-    return Math.max(PAGE_SIZE, selectedIndex + PAGE_SIZE / 2);
-  });
   const listRef = useRef<HTMLUListElement>(null);
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  const hasMore = limit < results.length;
-  const showMore = useCallback(() => setLimit((n) => n + PAGE_SIZE), []);
+  // Index of the remembered selection at mount, to scroll it back into view.
+  const [restoreIndex] = useState(() =>
+    selectedCode ? results.findIndex((a) => a.code === selectedCode) : -1,
+  );
+  const { start, end } = useWindowedRows({
+    count: results.length,
+    rowHeightRem: ROW_HEIGHT_REM,
+    listRef,
+    scrollToIndex: restoreIndex,
+  });
 
-  // Bring the remembered selection back into view (e.g. after returning from details).
+  // Rows cascade in when the list first appears; rows that scroll into view later don't.
+  const [entering, setEntering] = useState(true);
   useEffect(() => {
-    const selected = listRef.current?.querySelector<HTMLElement>('[aria-current="true"]');
-    selected?.scrollIntoView?.({ block: "center" });
-    // Only on mount: later selections are made by the user, who can already see the row.
+    const id = setTimeout(() => setEntering(false), ENTRANCE_MS);
+    return () => clearTimeout(id);
   }, []);
-
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!hasMore || !sentinel || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) showMore();
-      },
-      { rootMargin: "600px 0px" },
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [hasMore, showMore]);
 
   return (
     <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-sm">
-      <ul ref={listRef} aria-label="Airports" className="divide-y divide-border">
-        {results.slice(0, limit).map((airport, index) => (
+      <ul
+        ref={listRef}
+        aria-label="Airports"
+        className="relative"
+        style={{ height: `${results.length * ROW_HEIGHT_REM}rem` }}
+      >
+        {results.slice(start, end).map((airport, offset) => (
           <AirportListItem
             key={airport.code}
             airport={airport}
+            index={start + offset}
+            setSize={results.length}
             selected={airport.code === selectedCode}
             onSelect={onSelect}
-            enterDelayMs={staggerDelay(index)}
+            animateIn={entering}
+            enterDelayMs={entering ? staggerDelay(offset) : 0}
           />
         ))}
       </ul>
-      {hasMore && (
-        <div ref={sentinelRef} className="border-t border-border p-3 text-center">
-          <button
-            type="button"
-            onClick={showMore}
-            className="rounded-full px-4 py-2 text-sm font-medium text-brand hover:bg-brand-soft"
-          >
-            Show more ({(results.length - limit).toLocaleString()} remaining)
-          </button>
-        </div>
-      )}
     </div>
   );
 }
